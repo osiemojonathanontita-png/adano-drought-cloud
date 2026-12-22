@@ -85,7 +85,7 @@ canvas{height:210px}
 <div class="header">
   <button class="menu" id="menu" aria-label="Menu"><svg class="ic"><use href="#i-menu"/></svg></button>
   <h2 id="title">Live Telemetry</h2>
-  <span class="pill" id="pill">Waiting for ESP32...</span>
+  <span class="pill" id="pill">Waiting for data...</span>
 </div>
 
 <section class="page active" id="live">
@@ -265,7 +265,7 @@ async function refresh(){
     history_=d.readings;const r=history_[history_.length-1];
     const pill=$('pill');
     pill.className='pill '+(d.online?'on':'off');
-    pill.textContent=d.online?'ESP32 online':r?'ESP32 offline - last seen '+d.age_s+' s ago':'Waiting for ESP32...';
+    pill.textContent=d.online?'ESP32 online':r?'ESP32 offline - last seen '+d.age_s+' s ago':'Waiting for data...';
     const c=d.control,pumpText=c.pump_on?'ON':'OFF';
     $('pump').textContent=(d.online?'':'Requested ')+pumpText;
     $('mode').textContent=c.auto_mode?'AUTO mode: the server decides':'MANUAL mode: '+Math.ceil(d.manual_seconds_left/60)+' min left';
