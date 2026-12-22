@@ -22,7 +22,9 @@ CONTROL_PIN = os.getenv("CONTROL_PIN", "1234")           # set on Render
 EAT = timezone(timedelta(hours=3))
 OFFLINE_AFTER_S = 60          # no packet for this long = station offline
 MANUAL_LIMIT_S = 15 * 60      # manual pump returns to AUTO after 15 minutes
-FARM_LAT, FARM_LON = -1.4746, 36.9621
+FARM_LAT = float(os.getenv("FARM_LAT", "-1.4746"))   # used until the GPS gets a fix
+FARM_LON = float(os.getenv("FARM_LON", "36.9621"))
+last_fix = None               # latest real GPS position from the ESP32
 
 app = FastAPI(title="Adano Farm AI")
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
@@ -151,6 +153,11 @@ def telemetry(p: Packet, x_api_key: str = Header(None)):
         # between 35% and 45% the pump keeps its present state
     if p.sms_sent:
         control["sms_alerts"] += 1
+    global last_fix
+    if p.gps_fix:
+        last_fix = (p.lat, p.lon)
+    else:
+        p.lat, p.lon = last_fix or (FARM_LAT, FARM_LON)
     now = datetime.now(EAT)
     readings.append({**p.model_dump(exclude={"sms_sent"}), **ai,
                      "pump_on": control["pump_on"], "epoch": now.timestamp(),
@@ -191,7 +198,51 @@ def dashboard():
             "online": age is not None and age < OFFLINE_AFTER_S}
 
 
-_forecast = {"at": 0.0, "data": None}
+_forecast = {"at": 0.0, "data": None, "place": None}
+_places = {}
+_geo = {"tried": 0.0}
+
+
+def position():
+    lat, lon = last_fix or (FARM_LAT, FARM_LON)
+    return lat, lon, "GPS" if last_fix else "DEFAULT"
+
+
+@app.get("/api/location")
+def location():
+    """Country, region and area for the system's coordinates (OpenStreetMap)."""
+    lat, lon, source = position()
+    key = (round(lat, 3), round(lon, 3))
+    if key not in _places and time.time() - _geo["tried"] > 30:
+        _geo["tried"] = time.time()
+        try:
+            r = httpx.get("https://nominatim.openstreetmap.org/reverse", timeout=10,
+                          headers={"User-Agent": "AdanoFarmAI/1.0 (school project)"},
+                          params={"format": "jsonv2", "lat": key[0], "lon": key[1],
+                                  "zoom": 16, "accept-language": "en"})
+            r.raise_for_status()
+            a = r.json()["address"]
+            first = lambda *k: next((a[x] for x in k if a.get(x)), None)
+            _places[key] = {
+                "country": a.get("country"),
+                "region": first("county", "state", "province", "region"),
+                "area": ", ".join(dict.fromkeys(v for v in (
+                    first("road"), first("neighbourhood", "suburb", "village", "hamlet"),
+                    first("town", "city", "municipality", "state_district")) if v)) or None}
+        except (httpx.HTTPError, KeyError, ValueError):
+            pass
+    place = _places.get(key, {"country": None, "region": None, "area": None})
+    return {**place, "lat": lat, "lon": lon, "source": source}
+
+
+@app.get("/api/photos")
+def photos():
+    """Any pictures placed in static/photos join the slideshow."""
+    folder = BASE / "static" / "photos"
+    if not folder.is_dir():
+        return []
+    return sorted("/static/photos/" + f.name for f in folder.iterdir()
+                  if f.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"))
 DAILY = ("weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,"
          "precipitation_probability_max,relative_humidity_2m_mean,"
          "wind_speed_10m_max,et0_fao_evapotranspiration")
@@ -199,10 +250,14 @@ DAILY = ("weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,"
 
 def weather_online():
     """7-day forecast from Open-Meteo (free, no key), cached for one hour."""
+    lat, lon, _ = position()
+    place = (round(lat, 2), round(lon, 2))
+    if place != _forecast["place"]:
+        _forecast.update(at=0.0, data=None, place=place)
     if time.time() - _forecast["at"] > 3600:
         try:
             r = httpx.get("https://api.open-meteo.com/v1/forecast", timeout=10, params={
-                "latitude": FARM_LAT, "longitude": FARM_LON, "daily": DAILY,
+                "latitude": lat, "longitude": lon, "daily": DAILY,
                 "timezone": "Africa/Nairobi", "forecast_days": 7})
             r.raise_for_status()
             d = r.json()["daily"]
@@ -244,6 +299,50 @@ def forecast():
     return {"days": days, "rain_total": round(rain, 1), "et0_total": round(et0, 1),
             "outlook": outlook, "has_soil": days[0]["soil_est"] is not None,
             "updated": datetime.fromtimestamp(_forecast["at"], EAT).strftime("%d %b %H:%M")}
+
+
+_now = {"at": 0.0, "data": None, "place": None}
+
+
+@app.get("/api/weather")
+def weather_now():
+    """Current conditions, the next 24 hours and simple farm alerts."""
+    lat, lon, _ = position()
+    place = (round(lat, 2), round(lon, 2))
+    if place != _now["place"]:
+        _now.update(at=0.0, data=None, place=place)
+    if time.time() - _now["at"] > 900:          # refresh every 15 minutes
+        try:
+            r = httpx.get("https://api.open-meteo.com/v1/forecast", timeout=10, params={
+                "latitude": lat, "longitude": lon, "timezone": "Africa/Nairobi",
+                "current": "temperature_2m,apparent_temperature,relative_humidity_2m,"
+                           "precipitation,weather_code,wind_speed_10m,surface_pressure",
+                "hourly": "temperature_2m,precipitation_probability,weather_code",
+                "forecast_hours": 24})
+            r.raise_for_status()
+            j = r.json()
+            c, h = j["current"], j["hourly"]
+            _now.update(at=time.time(), data={
+                "current": c,
+                "hours": [{"time": t[11:16], "temp": h["temperature_2m"][i],
+                           "chance": h["precipitation_probability"][i],
+                           "code": h["weather_code"][i]} for i, t in enumerate(h["time"])]})
+        except (httpx.HTTPError, KeyError, IndexError, ValueError):
+            if _now["data"] is None:
+                raise HTTPException(503, "Weather not available right now")
+    alerts = []
+    try:
+        for d in weather_online():
+            if d["rain"] >= 20:
+                alerts.append(f'{d["date"]}: heavy rain, {d["rain"]} mm. Check drainage.')
+            if (d["tmax"] or 0) >= 32:
+                alerts.append(f'{d["date"]}: heat, {d["tmax"]} C. Water early or late.')
+            if (d["wind"] or 0) >= 35:
+                alerts.append(f'{d["date"]}: strong wind. Protect seedlings.')
+    except HTTPException:
+        alerts = None
+    return {**_now["data"], "alerts": alerts, "lat": lat, "lon": lon,
+            "updated": datetime.fromtimestamp(_now["at"], EAT).strftime("%H:%M")}
 
 
 @app.get("/api/export.csv")
