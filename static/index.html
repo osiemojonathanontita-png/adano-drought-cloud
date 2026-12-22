@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Adano Farm — Global Drought AI Portal</title>
+  <script src="https://jsdelivr.net"></script>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, sans-serif; }
+    body { margin: 0; background: #090d16; color: #f8fafc; }
+    header { background: #111827; padding: 16px 24px; border-bottom: 1px solid #1f2937; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+    header h1 { margin: 0; font-size: 1.2rem; color: #38bdf8; }
+    .badge-online { padding: 6px 12px; border-radius: 99px; font-size: 0.82rem; font-weight: 700; background: #1e293b; color: #94a3b8; }
+    .online { background: #14532d; color: #86efac; }
+    .offline { background: #7f1d1d; color: #fecaca; }
+
+    nav { display: flex; gap: 8px; padding: 12px 24px; background: #0f172a; border-bottom: 1px solid #1e293b; flex-wrap: wrap; }
+    nav button { background: #1e293b; color: #cbd5e1; border: 1px solid #334155; padding: 10px 16px; border-radius: 8px; cursor: pointer; font-weight: 600; }
+    nav button.active { background: #0284c7; color: #fff; border-color: #38bdf8; }
+
+    .wrap { max-width: 1100px; margin: 20px auto; padding: 0 16px; }
+    .sec { display: none; }
+    .sec.active { display: block; }
+
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; }
+    .card { background: #111827; padding: 18px; border-radius: 12px; border: 1px solid #1f2937; }
+    .lbl { font-size: 0.78rem; color: #94a3b8; text-transform: uppercase; }
+    .val { font-size: 1.75rem; font-weight: 700; margin-top: 6px; }
+
+    .alert-card { margin-top: 16px; padding: 18px; border-radius: 12px; background: #111827; border-left: 6px solid #38bdf8; }
+    .c-0 { border-left-color: #22c55e; }
+    .c-1 { border-left-color: #eab308; }
+    .c-2 { border-left-color: #ef4444; }
+
+    input[type="password"] { padding: 10px; border-radius: 8px; border: 1px solid #334155; background: #090d16; color: #fff; margin-right: 8px; }
+    .btn { border: none; padding: 11px 16px; border-radius: 8px; font-weight: 700; cursor: pointer; margin-top: 8px; margin-right: 6px; }
+    .btn-green { background: #22c55e; color: #052e16; }
+    .btn-red { background: #ef4444; color: #fff; }
+    .btn-blue { background: #38bdf8; color: #082f49; }
+
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 0.85rem; }
+    th, td { padding: 10px; border-bottom: 1px solid #1f2937; text-align: left; }
+    th { color: #94a3b8; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>ADANO FARM — Global Drought AI System</h1>
+  <div id="conn-pill" class="badge-online">Waiting for ESP32...</div>
+</header>
+
+<nav>
+  <button class="active" onclick="tab('s-live', this)">1. Live Field Sensors</button>
+  <button onclick="tab('s-ai', this)">2. AI Drought & Evaporation</button>
+  <button onclick="tab('s-ctrl', this)">3. Remote Pump & GSM</button>
+  <button onclick="tab('s-charts', this)">4. Historical Trends</button>
+  <button onclick="tab('s-gps', this)">5. GPS Location & Logs</button>
+</nav>
+
+<div class="wrap">
+  <div id="s-live" class="sec active">
+    <div class="grid">
+      <div class="card"><div class="lbl">Soil Moisture</div><div class="val" id="v-soil">-- %</div></div>
+      <div class="card"><div class="lbl">Soil Temp</div><div class="val" id="v-stemp">-- °C</div></div>
+      <div class="card"><div class="lbl">Air Temp</div><div class="val" id="v-atemp">-- °C</div></div>
+      <div class="card"><div class="lbl">Air Humidity</div><div class="val" id="v-hum">-- %</div></div>
+      <div class="card"><div class="lbl">Atm Pressure</div><div class="val" id="v-pres">-- hPa</div></div>
+      <div class="card"><div class="lbl">Light Intensity</div><div class="val" id="v-lux">-- lx</div></div>
+    </div>
+    <div id="banner" class="alert-card">
+      <strong id="b-lvl">Awaiting Field Telemetry...</strong>
+      <p id="b-adv" style="color:#cbd5e1; margin:6px 0 0;">Power on your ESP32 to stream live readings from Kenya.</p>
+    </div>
+  </div>
+
+  <div id="s-ai" class="sec">
+    <div class="card">
+      <div class="lbl">Multi-Sensor AI Drought Prediction</div>
+      <h2 id="ai-status" style="color:#38bdf8;">--</h2>
+      <p><strong>AI Confidence:</strong> <span id="ai-conf">--</span>%</p>
+      <p><strong>Evapotranspiration (Water Loss) Risk:</strong> <span id="ai-et">--</span>%</p>
+      <div id="ai-advice" style="background:#090d16; padding:14px; border-radius:8px; margin-top:10px;">--</div>
+    </div>
+  </div>
+
+  <div id="s-ctrl" class="sec">
+    <div class="card">
+      <div class="lbl">International Remote Pump & GSM Control</div>
+      <p><strong>Pump Relay State:</strong> <span id="c-pump">--</span></p>
+      <p><strong>Mode:</strong> <span id="c-mode">--</span></p>
+      <p><strong>SIM800C SMS Alerts Dispatched:</strong> <span id="c-sms">0</span></p>
+      <div style="margin-top:14px;">
+        <input type="password" id="ctrl-pin" placeholder="Enter PIN (default: 1234)" />
+        <br/>
+        <button class="btn btn-green" onclick="sendControl(true, null)">Turn Pump ON</button>
+        <button class="btn btn-red" onclick="sendControl(false, null)">Turn Pump OFF</button>
+        <button class="btn btn-blue" onclick="sendControl(null, true)">Switch to AI Auto</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="s-charts" class="sec">
+    <div class="card">
+      <div class="lbl">Soil, Temperature & Pressure History</div>
+      <canvas id="chart" height="110"></canvas>
+    </div>
+  </div>
+
+  <div id="s-gps" class="sec">
+    <div class="card">
+      <div class="lbl">Field GPS Coordinates</div>
+      <p id="gps-text" style="font-weight:700; font-size:1.1rem;">Lat: -- , Lon: --</p>
+      <a id="maps-link" href="#" target="_blank" style="color:#38bdf8;">Open Farm Location in Google Maps</a>
+      <table>
+        <thead><tr><th>Farm Time (EAT)</th><th>Soil%</th><th>Soil°C</th><th>Air°C</th><th>Hum%</th><th>hPa</th><th>Lux</th><th>AI Status</th></tr></thead>
+        <tbody id="logs-body"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+  let chartInstance = null;
+
+  function tab(id, btn) {
+    document.querySelectorAll('.sec').forEach(s => s.classList.remove('active'));
+    document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
+    document.getElementById(id).classList.add('active');
+    btn.classList.add('active');
+  }
+
+  async function sendControl(pumpOn, autoMode) {
+    const pin = document.getElementById('ctrl-pin').value;
+    if (!pin) return alert("Please enter your Control PIN first.");
+    let url = `/api/control?pin=${encodeURIComponent(pin)}&`;
+    if (pumpOn !== null) url += `pump_on=${pumpOn}&`;
+    if (autoMode !== null) url += `auto_mode=${autoMode}`;
+    const res = await fetch(url, { method: 'POST' });
+    if (!res.ok) return alert("Wrong Control PIN!");
+    refresh();
+  }
+
+  async function refresh() {
+    const res = await fetch('/api/dashboard');
+    const data = await res.json();
+    const list = data.readings;
+    const ctrl = data.control;
+
+    document.getElementById('c-pump').innerText = ctrl.pump_on ? 'ON (Irrigating)' : 'OFF';
+    document.getElementById('c-mode').innerText = ctrl.auto_mode ? 'AI AUTOMATIC' : 'REMOTE MANUAL OVERRIDE';
+    document.getElementById('c-sms').innerText = ctrl.sms_alerts;
+
+    if (!list.length) return;
+    const last = list[list.length - 1];
+
+    const ageSec = Math.floor(Date.now() / 1000 - last.epoch);
+    const pill = document.getElementById('conn-pill');
+    if (ageSec < 120) {
+      pill.className = 'badge-online online';
+      pill.innerText = `ESP32 ONLINE (${last.time_eat})`;
+    } else {
+      pill.className = 'badge-online offline';
+      pill.innerText = `ESP32 OFFLINE (${Math.floor(ageSec/60)}m ago)`;
+    }
+
+    document.getElementById('v-soil').innerText = `${last.soil_moisture} %`;
+    document.getElementById('v-stemp').innerText = `${last.soil_temp} °C`;
+    document.getElementById('v-atemp').innerText = `${last.air_temp} °C`;
+    document.getElementById('v-hum').innerText = `${last.humidity} %`;
+    document.getElementById('v-pres').innerText = `${last.pressure} hPa`;
+    document.getElementById('v-lux').innerText = `${last.light_lux} lx`;
+
+    document.getElementById('banner').className = `alert-card c-${last.code}`;
+    document.getElementById('b-lvl').innerText = `${last.status} (${last.confidence}% confidence)`;
+    document.getElementById('b-adv').innerText = last.advice;
+
+    document.getElementById('ai-status').innerText = last.status;
+    document.getElementById('ai-conf').innerText = last.confidence;
+    document.getElementById('ai-et').innerText = last.et_index;
+    document.getElementById('ai-advice').innerText = last.advice;
+
+    document.getElementById('gps-text').innerText = `Lat: ${last.lat}, Lon: ${last.lon}`;
+    document.getElementById('maps-link').href = `https://google.com{last.lat},${last.lon}`;
+
+    document.getElementById('logs-body').innerHTML = list.slice().reverse().map(r => `
+      <tr><td>${r.time_eat}</td><td>${r.soil_moisture}%</td><td>${r.soil_temp}°</td><td>${r.air_temp}°</td><td>${r.humidity}%</td><td>${r.pressure}</td><td>${r.light_lux}</td><td>${r.status}</td></tr>
+    `).join('');
+
+    drawChart(list);
+  }
+
+  function drawChart(list) {
+    const ctx = document.getElementById('chart').getContext('2d');
+    if (chartInstance) chartInstance.destroy();
+    chartInstance = new Chart(ctx, {
+      type: 'line',
+      data: {
+        labels: list.map(r => r.time_eat.split(' ')[1]),
+        datasets: [
+          { label: 'Soil Moisture (%)', data: list.map(r => r.soil_moisture), borderColor: '#38bdf8' },
+          { label: 'Soil Temp (°C)', data: list.map(r => r.soil_temp), borderColor: '#a855f7' },
