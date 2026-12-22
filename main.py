@@ -57,6 +57,23 @@ def train_model():
 
 model = train_model()
 
+
+def test_model():
+    """Check the model on simulated readings it did not train on."""
+    r = np.random.default_rng(999)
+    n = 3000
+    X = np.column_stack([r.uniform(0, 100, n), r.uniform(15, 40, n),
+                         r.uniform(15, 42, n), r.uniform(10, 95, n),
+                         r.uniform(0, 100000, n)])
+    y = np.digitize(risk_score(*X.T), [35, 65])
+    return {"accuracy": round(float((model.predict(X) == y).mean()) * 100, 1), "samples": n,
+            "weights": dict(zip(["Soil moisture", "Soil temperature", "Air temperature",
+                                 "Humidity", "Light"],
+                                [round(float(v) * 100, 1) for v in model.feature_importances_]))}
+
+
+MODEL_TEST = test_model()
+
 ADVICE = {
     0: ("NORMAL CONDITIONS", "Soil water and weather are well balanced.",
         ["Water only if soil moisture drops below 45%.",
@@ -131,6 +148,11 @@ def expire_manual():
 @app.get("/")
 def home():
     return FileResponse(BASE / "static" / "index.html")
+
+
+@app.get("/api/model")
+def model_info():
+    return MODEL_TEST
 
 
 @app.get("/api/ping")
