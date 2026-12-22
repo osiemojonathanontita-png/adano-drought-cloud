@@ -1,4 +1,4 @@
-"""Adano Farm AI - drought and risk management server."""
+"""AI Drought and Risk Management System - server."""
 import csv
 import io
 import os
@@ -18,15 +18,13 @@ from sklearn.ensemble import RandomForestClassifier
 
 BASE = Path(__file__).parent
 API_KEY = os.getenv("API_KEY", "ADANO-ESP32-KEY-2026")   # set on Render
-CONTROL_PIN = os.getenv("CONTROL_PIN", "1234")           # set on Render
 EAT = timezone(timedelta(hours=3))
 OFFLINE_AFTER_S = 60          # no packet for this long = station offline
-MANUAL_LIMIT_S = 15 * 60      # manual pump returns to AUTO after 15 minutes
 FARM_LAT = float(os.getenv("FARM_LAT", "-1.4746"))   # used until the GPS gets a fix
 FARM_LON = float(os.getenv("FARM_LON", "36.9621"))
 last_fix = None               # latest real GPS position from the ESP32
 
-app = FastAPI(title="Adano Farm AI")
+app = FastAPI(title="AI Drought and Risk Management System")
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 
 
@@ -86,7 +84,7 @@ ADVICE = {
     2: ("SEVERE DROUGHT ALERT", "Critical water shortage at the roots. Crops are at risk.",
         ["Irrigate now for the suggested time.",
          "Water the most valuable crops first.",
-         "Confirm that water is actually flowing from the pump."]),
+         "Check afterwards that water reached the roots."]),
 }
 
 
@@ -115,7 +113,7 @@ def assess(soil, soil_t, air_t, hum, lux):
 
 # ---------- State (held in memory: cleared when Render restarts) ----------
 readings = deque(maxlen=1000)
-control = {"pump_on": False, "auto_mode": True, "manual_until": 0.0, "sms_alerts": 0}
+stats = {"sms_alerts": 0}
 
 
 class Sensors(BaseModel):
@@ -133,16 +131,6 @@ class Packet(Sensors):
     lon: float = Field(FARM_LON, ge=-180, le=180)
     gps_fix: bool = False
     sms_sent: bool = False
-
-
-class Command(BaseModel):
-    pin: str
-    action: str   # "on", "off" or "auto"
-
-
-def expire_manual():
-    if not control["auto_mode"] and time.time() > control["manual_until"]:
-        control.update(auto_mode=True, pump_on=False)
 
 
 @app.get("/")
@@ -165,16 +153,8 @@ def telemetry(p: Packet, x_api_key: str = Header(None)):
     if x_api_key != API_KEY:
         raise HTTPException(401, "Invalid API key")
     ai = assess(p.soil_moisture, p.soil_temp, p.air_temp, p.humidity, p.light_lux)
-    expire_manual()
-    if control["auto_mode"]:
-        soil = p.soil_moisture
-        if soil is None or soil >= 45:
-            control["pump_on"] = False
-        elif ai["code"] == 2 and soil < 35:
-            control["pump_on"] = True
-        # between 35% and 45% the pump keeps its present state
     if p.sms_sent:
-        control["sms_alerts"] += 1
+        stats["sms_alerts"] += 1
     global last_fix
     if p.gps_fix:
         last_fix = (p.lat, p.lon)
@@ -182,10 +162,9 @@ def telemetry(p: Packet, x_api_key: str = Header(None)):
         p.lat, p.lon = last_fix or (FARM_LAT, FARM_LON)
     now = datetime.now(EAT)
     readings.append({**p.model_dump(exclude={"sms_sent"}), **ai,
-                     "pump_on": control["pump_on"], "epoch": now.timestamp(),
+                     "epoch": now.timestamp(),
                      "time_eat": now.strftime("%Y-%m-%d %H:%M:%S")})
-    return {"drought_code": ai["code"], "status": ai["status"],
-            "pump_on": control["pump_on"]}
+    return {"drought_code": ai["code"], "status": ai["status"]}   # advice only, no pump
 
 
 @app.post("/api/simulate")
@@ -194,28 +173,10 @@ def simulate(s: Sensors):
     return assess(s.soil_moisture, s.soil_temp, s.air_temp, s.humidity, s.light_lux)
 
 
-@app.post("/api/control")
-def set_control(c: Command):
-    if c.pin != CONTROL_PIN:
-        time.sleep(1)   # slows down PIN guessing
-        raise HTTPException(403, "Wrong control PIN")
-    if c.action == "auto":
-        control.update(auto_mode=True, pump_on=False)
-    elif c.action in ("on", "off"):
-        control.update(auto_mode=False, pump_on=c.action == "on",
-                       manual_until=time.time() + MANUAL_LIMIT_S)
-    else:
-        raise HTTPException(400, "Unknown action")
-    return control
-
-
 @app.get("/api/dashboard")
 def dashboard():
-    expire_manual()
     age = time.time() - readings[-1]["epoch"] if readings else None
-    left = 0 if control["auto_mode"] else int(control["manual_until"] - time.time())
-    return {"readings": list(readings)[-120:], "control": control,
-            "manual_seconds_left": max(0, left),
+    return {"readings": list(readings)[-120:], "sms_alerts": stats["sms_alerts"],
             "age_s": None if age is None else int(age),
             "online": age is not None and age < OFFLINE_AFTER_S}
 
@@ -239,7 +200,7 @@ def location():
         _geo["tried"] = time.time()
         try:
             r = httpx.get("https://nominatim.openstreetmap.org/reverse", timeout=10,
-                          headers={"User-Agent": "AdanoFarmAI/1.0 (school project)"},
+                          headers={"User-Agent": "AdanoDroughtSystem/1.0 (school project)"},
                           params={"format": "jsonv2", "lat": key[0], "lon": key[1],
                                   "zoom": 16, "accept-language": "en"})
             r.raise_for_status()
@@ -298,6 +259,88 @@ def weather_online():
     return _forecast["data"]
 
 
+def water_step(soil, rain, et0):
+    """Daily soil water estimate (%): rain adds, evaporation removes more slowly as soil dries."""
+    return min(100.0, max(0.0, soil + rain - et0 * min(1.0, soil / 50)))
+
+
+DRY, VERY_DRY = 35, 20        # estimated soil water % for drought stress
+_long = {"at": 0.0, "data": None, "place": None}
+
+
+def long_weather(lat, lon):
+    """30 past days and 16 forecast days of rain and evaporation."""
+    place = (round(lat, 2), round(lon, 2))
+    if place != _long["place"]:
+        _long.update(at=0.0, data=None, place=place)
+    if time.time() - _long["at"] > 3600:
+        try:
+            r = httpx.get("https://api.open-meteo.com/v1/forecast", timeout=10, params={
+                "latitude": lat, "longitude": lon, "timezone": "Africa/Nairobi",
+                "daily": "precipitation_sum,et0_fao_evapotranspiration",
+                "past_days": 30, "forecast_days": 16})
+            r.raise_for_status()
+            d = r.json()["daily"]
+            _long.update(at=time.time(), data=[
+                {"date": t, "rain": d["precipitation_sum"][i] or 0,
+                 "et0": d["et0_fao_evapotranspiration"][i] or 0}
+                for i, t in enumerate(d["time"])])
+        except (httpx.HTTPError, KeyError, IndexError, ValueError):
+            if _long["data"] is None:
+                raise HTTPException(503, "Drought outlook not available right now")
+    return _long["data"]
+
+
+def outlook_from(days, today, sensor_soil):
+    """When the dry spell starts and how long it lasts within the forecast."""
+    i0 = next((i for i, d in enumerate(days) if d["date"] >= today), 0)
+    soil = 50.0                       # neutral starting point 30 days ago
+    history = []
+    for d in days[:i0 + 1]:
+        soil = water_step(soil, d["rain"], d["et0"])
+        history.append(soil)
+    if sensor_soil is not None:
+        soil = sensor_soil
+    series = [soil]
+    for d in days[i0 + 1:]:
+        soil = water_step(soil, d["rain"], d["et0"])
+        series.append(soil)
+    dates = [d["date"] for d in days[i0:]]
+    start = next((i for i, v in enumerate(series) if v < DRY), None)
+    result = {"dates": dates, "soil": [round(v) for v in series], "start": None,
+              "end": None, "days": 0, "ongoing": False, "open_ended": False,
+              "severity": "NONE", "days_already": 0,
+              "source": "soil sensor" if sensor_soil is not None else "past 30 days of weather",
+              "rain_past30": round(sum(d["rain"] for d in days[:i0])),
+              "rain_next": round(sum(d["rain"] for d in days[i0:])),
+              "horizon": len(dates)}
+    if start is None:
+        return result
+    end = start
+    while end + 1 < len(series) and series[end + 1] < DRY:
+        end += 1
+    already = 0
+    if start == 0:
+        for v in reversed(history[:-1]):
+            if v >= DRY:
+                break
+            already += 1
+    result.update(start=dates[start], end=dates[end], days=end - start + 1,
+                  ongoing=start == 0, open_ended=end == len(series) - 1, days_already=already,
+                  severity="SEVERE" if min(series[start:end + 1]) < VERY_DRY else "MODERATE")
+    return result
+
+
+@app.get("/api/drought")
+def drought():
+    lat, lon, source = position()
+    last = readings[-1] if readings else None
+    soil = last["soil_moisture"] if last and time.time() - last["epoch"] < 6 * 3600 else None
+    today = datetime.now(EAT).strftime("%Y-%m-%d")
+    return {**outlook_from(long_weather(lat, lon), today, soil),
+            "lat": lat, "lon": lon, "location_source": source}
+
+
 @app.get("/api/forecast")
 def forecast():
     """Online weather plus a rough soil moisture and drought risk estimate per day."""
@@ -309,8 +352,8 @@ def forecast():
         x["soil_est"] = x["risk"] = None
         if soil is None:
             continue
-        if i:   # simple water balance: rain adds water, evaporation removes it
-            soil = min(100.0, max(0.0, soil + 1.5 * x["rain"] - 1.5 * x["et0"]))
+        if i:
+            soil = water_step(soil, x["rain"], x["et0"])
         x["soil_est"] = round(soil)
         if x["tmax"] is not None and x["tmin"] is not None and x["humidity"] is not None:
             x["risk"] = int(round(float(risk_score(
@@ -370,7 +413,7 @@ def weather_now():
 @app.get("/api/export.csv")
 def export_csv():
     cols = ["time_eat", "device_id", "soil_moisture", "soil_temp", "air_temp", "humidity",
-            "pressure", "light_lux", "risk_score", "status", "pump_on", "lat", "lon", "gps_fix"]
+            "pressure", "light_lux", "risk_score", "status", "lat", "lon", "gps_fix"]
     out = io.StringIO()
     w = csv.DictWriter(out, fieldnames=cols, extrasaction="ignore")
     w.writeheader()
