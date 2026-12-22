@@ -103,6 +103,11 @@ body{background:#0b1220}
 .hours{display:flex;gap:10px;overflow-x:auto;padding-bottom:8px}
 .hours div{flex:0 0 82px;text-align:center;background:rgba(0,0,0,.3);border-radius:40px;padding:12px 4px;font-size:12px}
 .hours b{display:block;font-size:18px}.hours .sky{width:30px;height:30px}
+.sensors{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.sensors div{background:rgba(0,0,0,.28);border-radius:12px;padding:11px;border-left:4px solid var(--muted);font-size:12px;color:var(--muted)}
+.sensors b{display:block;color:var(--text);font-size:14px}
+.sensors .ok{border-left-color:var(--green)}.sensors .bad{border-left-color:var(--red)}
+.weight{margin-top:10px;font-size:13px}.weight .bar{margin-top:4px}
 </style>
 </head>
 <body>
@@ -152,6 +157,9 @@ body{background:#0b1220}
     <div class="pipe"><div class="stage"><svg class="ic"><use href="#i-chip"/></svg><h4>1. Received</h4><p>Waiting...</p></div><div class="stage"><svg class="ic"><use href="#i-flask"/></svg><h4>2. Cleaned</h4><p>Waiting...</p></div><div class="stage"><svg class="ic"><use href="#i-chart"/></svg><h4>3. Analysed</h4><p>Waiting...</p></div><div class="stage"><svg class="ic"><use href="#i-brain"/></svg><h4>4. AI model</h4><p>Waiting...</p></div><div class="stage"><svg class="ic"><use href="#i-sprout"/></svg><h4>5. Prediction</h4><p>Waiting...</p></div></div>
     <button class="btn b" id="demo">Run simulation</button><button class="btn" id="replay">Replay live reading</button>
   </div>
+  <div class="glass block"><div class="label"><svg class="ic"><use href="#i-chip"/></svg>Connected sensors</div>
+    <div class="sensors" id="sensors"><div>Waiting for data...</div></div>
+    <p class="note" id="used"></p></div>
   <div class="grid wide">
     <div class="glass"><div class="label"><svg class="ic"><use href="#i-sprout"/></svg>Soil moisture level</div>
       <svg class="meter" viewBox="0 0 200 118"><path d="M20 100A80 80 0 0 1 180 100" stroke="rgba(255,255,255,.1)"/><path id="gs-arc" d="M20 100A80 80 0 0 1 180 100" pathLength="100" stroke="#38bdf8" stroke-dasharray="0 200" style="opacity:0"/><text x="100" y="96" id="gs-num">--</text></svg></div>
@@ -178,6 +186,8 @@ body{background:#0b1220}
 </section>
 
 <section class="page" id="ai">
+  <div class="glass block"><div class="label"><svg class="ic"><use href="#i-brain"/></svg>Model check</div>
+    <div class="value" id="acc">--</div><div class="note" id="accnote"></div><div id="weights"></div></div>
   <div class="grid">
     <div class="glass"><div class="label"><svg class="ic"><use href="#i-gauge"/></svg>Risk score</div><div class="value" id="score">--</div><div class="bar"><i id="scorebar"></i></div></div>
     <div class="glass"><div class="label"><svg class="ic"><use href="#i-brain"/></svg>Model confidence</div><div class="value" id="conf">--</div></div>
@@ -389,6 +399,22 @@ async function place(){
   }catch(e){}
 }
 place();setInterval(place,30000);
+const SENSORS=[['soil_moisture','Soil moisture probe',' %',true],['soil_temp','DS18B20 soil temperature',' \u00B0C',true],['air_temp','DHT11 air temperature',' \u00B0C',true],['humidity','DHT11 humidity',' %',true],['light_lux','BH1750 light',' lx',true],['pressure','BMP280 pressure',' hPa',false]];
+function sensors(r,online){
+  $('sensors').replaceChildren(...SENSORS.map(([k,name,u])=>{
+    const e=document.createElement('div'),ok=r[k]!=null;e.className=online?(ok?'ok':'bad'):'';
+    const b=document.createElement('b');b.textContent=name;e.append(b,!online?'Last: '+show(r[k],u):ok?'Reading '+show(r[k],u):'No signal: check wiring');return e;}));
+  const gps=document.createElement('div');gps.className=online?(r.gps_fix?'ok':'bad'):'';
+  const t=document.createElement('b');t.textContent='GPS module';gps.append(t,r.gps_fix?'Satellite fix':'No satellite fix');$('sensors').appendChild(gps);
+  const used=SENSORS.filter(x=>x[3]&&r[x[0]]!=null).length;
+  $('used').textContent=r.soil_moisture==null?'The model is not running: it needs the soil moisture probe.':`${online?'The model is using':'The last prediction used'} ${used} of its 5 inputs from your sensors${used<5?'; typical values fill the rest':''}. Pressure is displayed but not used by the model.`;
+}
+fetch('/api/model').then(r=>r.json()).then(m=>{
+  $('acc').textContent=m.accuracy+' % match';
+  $('accnote').textContent=`Tested on ${m.samples} new simulated readings. This shows the model learned the drought rule; it is not accuracy measured on a real farm.`;
+  $('weights').replaceChildren(...Object.entries(m.weights).map(([n,v])=>{const e=document.createElement('div');e.className='weight';
+    e.innerHTML='<span></span><div class="bar"><i></i></div>';e.querySelector('span').textContent=n+': '+v+' % of the decision';e.querySelector('i').style.width=v+'%';return e;}));
+}).catch(()=>{});
 let mapAt='';
 async function refresh(){
   try{
@@ -405,6 +431,7 @@ async function refresh(){
     $('f-pump').textContent=d.online?pumpText:'--';
     $('t-pump').classList.toggle('idle',!(d.online&&c.pump_on));
     if(!r)return;
+    sensors(r,d.online);
     if(r.epoch!==lastSeen&&Date.now()>demoUntil){lastSeen=r.epoch;pipeline(r,false);}
     $('status').textContent=r.status+(d.online?'':' (last known)');
     $('advice').textContent=r.advice;$('hero').className='glass hero block banner c'+r.code;
