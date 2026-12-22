@@ -3,12 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SENIOR CHIEF ADANO DAY SENIOR GIRLS SCHOOL AI Drought Portal</title>
+  <title>Senior Chief Adano Day Girls Senior School — Farm AI</title>
   <script src="https://jsdelivr.net"></script>
   <style>
     :root {
       --bg: #070b14;
-      --surface: rgba(17, 24, 39, 0.82);
+      --surface: rgba(17, 24, 39, 0.86);
+      --sidebar: rgba(11, 17, 32, 0.95);
       --border: rgba(148, 163, 184, 0.18);
       --primary: #10b981;
       --accent: #38bdf8;
@@ -23,32 +24,51 @@
       background: radial-gradient(circle at top right, #064e3b 0%, #070b14 45%, #090d16 100%);
       color: var(--text);
       min-height: 100vh;
+      display: flex;
+      flex-direction: column;
     }
+
+    /* Top Header */
     header {
-      background: rgba(10, 15, 28, 0.92);
+      background: rgba(10, 15, 28, 0.96);
       backdrop-filter: blur(12px);
-      padding: 16px 28px;
+      padding: 14px 24px;
       border-bottom: 1px solid var(--border);
       display: flex;
       justify-content: space-between;
       align-items: center;
       flex-wrap: wrap;
-      gap: 14px;
+      gap: 12px;
       position: sticky;
       top: 0;
       z-index: 50;
     }
     .brand { display: flex; align-items: center; gap: 14px; }
     .crest {
-      width: 54px; height: 54px; border-radius: 14px;
+      width: 52px; height: 52px; border-radius: 14px;
       background: linear-gradient(135deg, #059669, #0284c7);
       display: flex; align-items: center; justify-content: center;
       box-shadow: 0 4px 20px rgba(16, 185, 129, 0.35);
       border: 2px solid rgba(255,255,255,0.22);
       flex-shrink: 0;
     }
-    .brand-text h1 { margin: 0; font-size: 1.15rem; letter-spacing: 0.4px; color: #fff; }
-    .brand-text span { font-size: 0.8rem; color: #6ee7b7; font-weight: 700; letter-spacing: 0.7px; text-transform: uppercase; }
+    .brand-text { display: flex; flex-direction: column; gap: 3px; }
+    .school-name {
+      margin: 0;
+      font-size: 1.12rem;
+      font-weight: 800;
+      letter-spacing: 0.4px;
+      color: #ffffff;
+      line-height: 1.25;
+    }
+    .system-subtitle {
+      display: block;
+      font-size: 0.82rem;
+      color: #6ee7b7;
+      font-weight: 700;
+      letter-spacing: 0.8px;
+      text-transform: uppercase;
+    }
 
     .status-pill {
       padding: 8px 14px; border-radius: 99px; font-size: 0.82rem; font-weight: 700;
@@ -61,27 +81,71 @@
     .offline { background: rgba(127, 29, 29, 0.75); color: #fecaca; border-color: #ef4444; }
     .offline .dot { background: #ef4444; }
 
-    nav {
-      display: flex; gap: 10px; padding: 14px 28px;
-      background: rgba(15, 23, 42, 0.75); border-bottom: 1px solid var(--border);
-      overflow-x: auto;
+    /* Left Sidebar + Main Workspace Layout */
+    .workspace {
+      display: flex;
+      flex: 1;
+      min-height: calc(100vh - 82px);
     }
-    nav button {
-      background: rgba(30, 41, 59, 0.75); color: #cbd5e1;
-      border: 1px solid var(--border); padding: 10px 18px;
-      border-radius: 10px; cursor: pointer; font-weight: 600; font-size: 0.9rem;
-      white-space: nowrap; transition: all 0.2s ease;
+    aside.sidebar {
+      width: 270px;
+      flex-shrink: 0;
+      background: var(--sidebar);
+      border-right: 1px solid var(--border);
+      padding: 20px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
     }
-    nav button:hover { background: #1e293b; color: #fff; transform: translateY(-1px); }
-    nav button.active {
+    .sidebar-title {
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      color: var(--muted);
+      padding: 0 10px 8px;
+      font-weight: 700;
+    }
+    aside.sidebar button {
+      width: 100%;
+      text-align: left;
+      background: rgba(30, 41, 59, 0.55);
+      color: #cbd5e1;
+      border: 1px solid transparent;
+      padding: 13px 14px;
+      border-radius: 10px;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 0.9rem;
+      transition: all 0.2s ease;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    aside.sidebar button:hover {
+      background: #1e293b;
+      color: #ffffff;
+      border-color: var(--border);
+    }
+    aside.sidebar button.active {
       background: linear-gradient(135deg, #059669, #0284c7);
-      color: #fff; border-color: transparent;
+      color: #ffffff;
       box-shadow: 0 4px 14px rgba(2, 132, 199, 0.35);
     }
 
-    .wrap { max-width: 1180px; margin: 24px auto; padding: 0 18px 40px; }
-    .sec { display: none; animation: fadeUp 0.25s ease; }
-    .sec.active { display: block; }
+    main.content {
+      flex: 1;
+      padding: 24px;
+      max-width: 1150px;
+      width: 100%;
+    }
+
+    @media (max-width: 820px) {
+      .workspace { flex-direction: column; }
+      aside.sidebar { width: 100%; border-right: none; border-bottom: 1px solid var(--border); }
+    }
+
+    .sec { display: none; }
+    .sec.active { display: block; animation: fadeUp 0.25s ease; }
     @keyframes fadeUp { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
 
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 16px; }
@@ -105,13 +169,13 @@
     .c-2 { border-left-color: #ef4444; }
 
     .gauge-ring {
-      width: 140px; height: 140px; border-radius: 50%;
+      width: 136px; height: 136px; border-radius: 50%;
       background: conic-gradient(#10b981 0deg, #1e293b 0deg);
       display: flex; align-items: center; justify-content: center;
-      margin: 10px auto;
+      margin: 10px auto 0;
     }
     .gauge-hole {
-      width: 106px; height: 106px; border-radius: 50%;
+      width: 102px; height: 102px; border-radius: 50%;
       background: #0b1120; display: flex; flex-direction: column;
       align-items: center; justify-content: center;
     }
@@ -123,7 +187,7 @@
       font-size: 0.95rem; line-height: 1.45;
     }
 
-    .sim-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin-top: 14px; }
+    .sim-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; margin-top: 14px; }
     .slider-box { background: rgba(15, 23, 42, 0.8); padding: 14px; border-radius: 12px; border: 1px solid var(--border); }
     .slider-head { display: flex; justify-content: space-between; font-weight: 600; font-size: 0.9rem; margin-bottom: 8px; }
     input[type="range"] { width: 100%; accent-color: #10b981; cursor: pointer; }
@@ -144,14 +208,14 @@
     table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 0.86rem; }
     th, td { padding: 11px; border-bottom: 1px solid var(--border); text-align: left; }
     th { color: var(--muted); font-weight: 600; }
-    footer { text-align: center; color: var(--muted); font-size: 0.82rem; padding: 20px; border-top: 1px solid var(--border); }
+    footer { text-align: center; color: var(--muted); font-size: 0.82rem; padding: 18px; border-top: 1px solid var(--border); background: rgba(10, 15, 28, 0.9); }
   </style>
 </head>
 <body>
 
 <header>
   <div class="brand">
-    <div class="crest" title="Kitengela International Schools">
+    <div class="crest" title="Senior Chief Adano Day Girls Senior School">
       <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <path d="M12 2L3 7v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V7l-9-5z"/>
         <path d="M12 16V9"/>
@@ -160,58 +224,37 @@
       </svg>
     </div>
     <div class="brand-text">
-      <span>Kitengela International Schools</span>
-      <h1>ADANO FARM — Smart Drought &amp; AI Telemetry</h1>
+      <h1 class="school-name">SENIOR CHIEF ADANO DAY GIRLS SENIOR SCHOOL</h1>
+      <span class="system-subtitle">ADANO FARM &mdash; AI DROUGHT AND TELEMETRY</span>
     </div>
   </div>
   <div id="conn-pill" class="status-pill"><span class="dot"></span><span id="conn-text">Waiting for ESP32...</span></div>
 </header>
 
-<nav>
-  <button class="active" onclick="tab('s-live', this)">1. Live Telemetry</button>
-  <button onclick="tab('s-ai', this)">2. AI Predictions &amp; Recommendations</button>
-  <button onclick="tab('s-sim', this)">3. AI Drought Simulator</button>
-  <button onclick="tab('s-charts', this)">4. Data Visualizations</button>
-  <button onclick="tab('s-ctrl', this)">5. Remote Pump &amp; GSM</button>
-  <button onclick="tab('s-gps', this)">6. GPS &amp; Field Logs</button>
-</nav>
+<div class="workspace">
+  <!-- LEFT-HAND VERTICAL NAVIGATION SIDEBAR -->
+  <aside class="sidebar">
+    <div class="sidebar-title">Dashboard Sections</div>
+    <button type="button" class="active" onclick="openTab('s-live', this)">1. Live Telemetry</button>
+    <button type="button" onclick="openTab('s-ai', this)">2. AI Predictions &amp; Advice</button>
+    <button type="button" onclick="openTab('s-sim', this)">3. AI Drought Simulator</button>
+    <button type="button" onclick="openTab('s-charts', this)">4. Data Visualizations</button>
+    <button type="button" onclick="openTab('s-ctrl', this)">5. Remote Pump &amp; GSM</button>
+    <button type="button" onclick="openTab('s-gps', this)">6. GPS &amp; Field Logs</button>
+  </aside>
 
-<div class="wrap">
+  <!-- RIGHT-HAND MAIN CONTENT PANEL -->
+  <main class="content">
 
-  <!-- 1. LIVE TELEMETRY -->
-  <div id="s-live" class="sec active">
-    <div class="grid">
-      <div class="card">
-        <div class="lbl">Soil Moisture</div>
-        <div class="gauge-ring" id="soil-ring">
-          <div class="gauge-hole">
-            <span style="font-size:1.5rem; font-weight:800;" id="v-soil">--%</span>
-            <span style="font-size:0.7rem; color:#94a3b8;">ROOT ZONE</span>
+    <!-- SECTION 1: LIVE TELEMETRY -->
+    <div id="s-live" class="sec active">
+      <div class="grid">
+        <div class="card">
+          <div class="lbl">Soil Moisture</div>
+          <div class="gauge-ring" id="soil-ring">
+            <div class="gauge-hole">
+              <span style="font-size:1.5rem; font-weight:800;" id="v-soil">--%</span>
+              <span style="font-size:0.7rem; color:#94a3b8;">ROOT ZONE</span>
+            </div>
           </div>
         </div>
-      </div>
-      <div class="card"><div class="lbl">Soil Temperature</div><div class="val" id="v-stemp">-- °C</div><div class="sub">DS18B20 Probe</div></div>
-      <div class="card"><div class="lbl">Air Temperature</div><div class="val" id="v-atemp">-- °C</div><div class="sub">DHT11 Ambient</div></div>
-      <div class="card"><div class="lbl">Air Humidity</div><div class="val" id="v-hum">-- %</div><div class="sub">Relative Moisture</div></div>
-      <div class="card"><div class="lbl">Atm Pressure</div><div class="val" id="v-pres">-- hPa</div><div class="sub">BMP280 Barometer</div></div>
-      <div class="card"><div class="lbl">Solar Luminosity</div><div class="val" id="v-lux">-- lx</div><div class="sub">BH1750 Light</div></div>
-    </div>
-
-    <div id="banner" class="hero-banner">
-      <div>
-        <div class="lbl">Current AI Field Assessment</div>
-        <h2 id="b-lvl" style="margin:6px 0;">Awaiting Sensor Data...</h2>
-        <p id="b-adv" style="color:#cbd5e1; margin:0;">Power on your ESP32 or test scenarios in the AI Drought Simulator tab.</p>
-      </div>
-      <div style="text-align:right;">
-        <div class="lbl">Suggested Irrigation</div>
-        <div style="font-size:1.6rem; font-weight:800; color:#38bdf8;" id="b-mins">-- min</div>
-      </div>
-    </div>
-  </div>
-
-  <!-- 2. AI PREDICTIONS & RECOMMENDATIONS -->
-  <div id="s-ai" class="sec">
-    <div class="grid">
-      <div class="card"><div class="lbl">Predicted Drought Class</div><div class="val" style="font-size:1.4rem; color:#38bdf8;" id="ai-status">--</div></div>
-      <div class="card"><div class="lbl">Model Confidence</div><div class="val" id="ai-conf">-- %</div></div>
