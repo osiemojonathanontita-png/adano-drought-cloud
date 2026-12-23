@@ -357,11 +357,76 @@ def drought():
     last = readings[-1] if readings else None
     soil = last["soil_moisture"] if last and time.time() - last["epoch"] < 6 * 3600 else None
     today = datetime.now(EAT).strftime("%Y-%m-%d")
-    return {**outlook_from(long_weather(lat, lon), today, soil),
+    days, nasa_days, _ = with_nasa_rain(long_weather(lat, lon), lat, lon, today)
+    return {**outlook_from(days, today, soil), "nasa_days": nasa_days,
             "lat": lat, "lon": lon, "location_source": source}
 
 
-_sat = {"at": 0.0, "data": None, "place": None}
+def with_nasa_rain(days, lat, lon, today):
+    """Use NASA POWER rain for past days it covers; Open-Meteo for the rest."""
+    try:
+        sat = satellite_data(lat, lon)
+    except HTTPException:
+        return days, 0, None
+    rain = dict(zip(sat["dates"], sat["rain"]))
+    used = 0
+    mixed = []
+    for d in days:
+        if d["date"] < today and d["date"] in rain:
+            d = {**d, "rain": rain[d["date"]]}
+            used += 1
+        mixed.append(d)
+    return mixed, used, sat
+
+
+@app.get("/api/compare")
+def compare_sources():
+    """The same model and water balance, fed by three different data sources."""
+    lat, lon, _ = position()
+    today = datetime.now(EAT).strftime("%Y-%m-%d")
+    last = readings[-1] if readings else None
+    fresh = bool(last) and time.time() - last["epoch"] < 6 * 3600
+    try:
+        plain = long_weather(lat, lon)
+    except HTTPException:
+        plain = None
+    mixed, _, sat = with_nasa_rain(plain or [], lat, lon, today)
+    try:
+        now = weather_now()["current"]
+    except HTTPException:
+        now = None
+
+    def row(name, basis, soil, soil_t, air_t, hum, lux, days, start_soil):
+        ai = assess(soil, soil_t, air_t, hum, lux) if soil is not None else None
+        when = outlook_from(days, today, start_soil) if days else None
+        return {"name": name, "basis": basis, "soil": soil, "air_temp": air_t, "humidity": hum,
+                "status": ai and ai["status"], "code": ai and ai["code"],
+                "risk": ai and ai["risk_score"],
+                "when": when and {k: when[k] for k in
+                                  ("start", "days", "ongoing", "open_ended", "severity", "horizon")}}
+
+    rows = []
+    if fresh and last["soil_moisture"] is not None:
+        rows.append(row("Our sensors", "Latest reading from the field", last["soil_moisture"],
+                        last["soil_temp"], last["air_temp"], last["humidity"], last["light_lux"],
+                        mixed, last["soil_moisture"]))
+    else:
+        rows.append(row("Our sensors", "No recent soil reading", None, None, None, None, None, None, None))
+    if sat:
+        rows.append(row("NASA POWER", f'30-day average to {sat["dates"][-1]}', sat["soil_wetness"],
+                        None, sat["air_temp"], sat["humidity"], None, mixed, sat["soil_wetness"]))
+    else:
+        rows.append(row("NASA POWER", "Not available right now", None, None, None, None, None, None, None))
+    if plain and now:
+        soil = outlook_from(plain, today, None)["soil"][0]
+        rows.append(row("Open-Meteo", "Soil estimated from 30 days of weather", soil, None,
+                        now["temperature_2m"], now["relative_humidity_2m"], None, plain, None))
+    else:
+        rows.append(row("Open-Meteo", "Not available right now", None, None, None, None, None, None, None))
+    return {"rows": rows}
+
+
+_sat = {"at": 0.0, "data": None, "place": None, "failed": 0.0}
 POWER = "https://power.larc.nasa.gov/api/temporal/"
 MONTHS = "JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split()
 
@@ -370,8 +435,8 @@ def satellite_data(lat, lon):
     """Last 30 available days from NASA POWER, compared with the long-term normal."""
     place = (round(lat, 2), round(lon, 2))
     if place != _sat["place"]:
-        _sat.update(at=0.0, data=None, place=place)
-    if time.time() - _sat["at"] > 6 * 3600:
+        _sat.update(at=0.0, data=None, place=place, failed=0.0)
+    if time.time() - _sat["at"] > 6 * 3600 and time.time() - _sat["failed"] > 600:
         try:
             today = datetime.now(EAT)
             q = {"community": "AG", "latitude": lat, "longitude": lon, "format": "JSON"}
@@ -401,8 +466,9 @@ def satellite_data(lat, lon):
                 "air_temp": round(mean("T2M"), 1), "humidity": round(mean("RH2M")),
                 "soil_wetness": round(mean("GWETROOT") * 100)})
         except (httpx.HTTPError, KeyError, ValueError, TypeError):
-            if _sat["data"] is None:
-                raise HTTPException(503, "Satellite data not available right now")
+            _sat["failed"] = time.time()
+    if _sat["data"] is None:
+        raise HTTPException(503, "Satellite data not available right now")
     return _sat["data"]
 
 
