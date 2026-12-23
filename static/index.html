@@ -136,6 +136,7 @@ body{background:#0b1220}
   <button class="nav" data-page="ai"><svg class="ic"><use href="#i-brain"/></svg>AI Predictions &amp; Advice</button>
   <button class="nav" data-page="weather"><svg class="ic"><use href="#i-partly"/></svg>Weather Centre</button>
   <button class="nav" data-page="week"><svg class="ic"><use href="#i-calendar"/></svg>7-Day Forecast</button>
+  <button class="nav" data-page="cmp"><svg class="ic"><use href="#i-gauge"/></svg>Prediction Comparison</button>
   <button class="nav" data-page="sat"><svg class="ic"><use href="#i-chip"/></svg>Satellite Comparison</button>
   <button class="nav" data-page="ref"><svg class="ic"><use href="#i-calendar"/></svg>Methods &amp; References</button>
   <button class="nav" data-page="sim"><svg class="ic"><use href="#i-flask"/></svg>Drought Simulator</button>
@@ -251,6 +252,14 @@ body{background:#0b1220}
     <p class="note" id="soilnote"></p>
     <p class="note">Weather data by <a href="https://open-meteo.com/" style="color:var(--blue)">Open-Meteo</a>. <span id="updated"></span></p>
   </div>
+</section>
+
+<section class="page" id="cmp">
+  <div class="glass hero block"><div class="label">Do the three data sources agree?</div><h1 id="c-head" style="font-size:22px">Loading...</h1><p id="c-text"></p></div>
+  <div class="grid wide" id="c-cards"></div>
+  <div class="glass block"><div class="label"><svg class="ic"><use href="#i-chart"/></svg>Side by side</div>
+    <div class="scroll"><table><thead><tr><th>Source</th><th>Soil %</th><th>Air temp</th><th>Humidity</th><th>Prediction</th><th>Risk</th><th>Drought starts</th><th>Lasts</th></tr></thead><tbody id="c-table"></tbody></table></div></div>
+  <p class="note">All three use the same AI model and water balance. Soil values are not measured the same way: ours is a calibrated probe, NASA is root-zone wetness over a wide area, and Open-Meteo is calculated from rain and evaporation. Where a source has no soil temperature or light, typical values are used.</p>
 </section>
 
 <section class="page" id="sat">
@@ -584,7 +593,7 @@ async function drought(){
     $('d-start').textContent=!o.start?'--':o.ongoing?(o.days_already?`about ${o.days_already} days ago`:'today'):dayName(o.start);
     $('d-days').textContent=o.start?`${more}${o.days} day${o.days>1?'s':''}${o.open_ended?' (beyond the forecast)':' until '+dayName(o.end)}`:'0 days';
     $('d-level').textContent=o.severity;
-    $('d-note').textContent=`Green: estimated soil water %. Red: drought line. Based on the ${o.source}, ${o.rain_past30} mm of rain in the past 30 days and ${o.rain_next} mm forecast. An estimate for ${o.location_source==='GPS'?'the GPS position':'the default position, as GPS has no fix'}, limited to ${o.horizon} days.`;
+    $('d-note').textContent=`Green: estimated soil water %. Red: drought line. Based on the ${o.source}, ${o.rain_past30} mm of rain in the past 30 days and ${o.rain_next} mm forecast. NASA rainfall used for ${o.nasa_days} past days. An estimate for ${o.location_source==='GPS'?'the GPS position':'the default position, as GPS has no fix'}, limited to ${o.horizon} days.`;
     drawDrought();
   }catch(e){$('d-head').textContent='Drought outlook not available right now';}
 }
@@ -661,6 +670,21 @@ function compare(){
     ['Humidity',show(o.humidity,' %',0),show(s.humidity,' %',0),show(w.relative_humidity_2m,' %',0)]]);
 }
 satellite();setInterval(satellite,3600000);setInterval(compare,10000);
+async function threeWay(){
+  try{const res=await fetch('/api/compare',{cache:'no-store'});if(!res.ok)throw 0;const rs=(await res.json()).rows;
+    const starts=w=>!w?'--':!w.start?`None in ${w.horizon} days`:w.ongoing?'Now':dayName(w.start);
+    const lasts=w=>!w||!w.start?'--':(w.open_ended?'at least ':'')+w.days+(w.days>1?' days':' day');
+    $('c-cards').replaceChildren(...rs.map(r=>{const e=document.createElement('div');e.className='glass metric';
+      e.style.setProperty('--c',r.code==null?'#a3b1ad':['#34d399','#fbbf24','#f87171'][r.code]);
+      [['label',r.name],['value',r.status||'No prediction'],['note',r.risk==null?'':'Risk '+r.risk+' out of 100'],['note',r.when?(r.when.start?`Drought: ${starts(r.when)}, ${lasts(r.when)}`:`No drought in ${r.when.horizon} days`):''],['note',r.basis]].forEach(([c,t])=>{
+        const d=document.createElement('div');d.className=c;d.textContent=t;e.appendChild(d);});return e;}));
+    rows($('c-table'),rs.map(r=>[r.name,show(r.soil,'',0),show(r.air_temp,' \u00B0C'),show(r.humidity,' %',0),r.status||'--',show(r.risk,'',0),starts(r.when),lasts(r.when)]));
+    const ok=rs.filter(r=>r.code!=null),same=ok.every(r=>r.code===ok[0]?.code);
+    $('c-head').textContent=ok.length<2?'Not enough sources to compare yet':same?`${ok.length} sources agree: ${ok[0].status}`:'The sources give different results';
+    $('c-text').textContent=ok.length<2?'At least two sources need data.':same?'Agreement gives more confidence, though it does not prove the prediction is correct.':'Check the soil by hand. Our sensor measures your own field, while the online sources cover a wider area.';
+  }catch(e){$('c-head').textContent='Comparison not available right now';}
+}
+threeWay();setInterval(threeWay,60000);
 window.addEventListener('resize',()=>{draw();drawTemps();drawDrought();drawSat();});
 </script>
 </body>
