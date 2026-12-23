@@ -88,6 +88,25 @@ ADVICE = {
 }
 
 
+def explain(values):
+    """Why the model decided: swap each input for a comfortable value and measure the change."""
+    comfort = [65, 22, 23, 70, 20000]
+    names = ["Soil moisture", "Soil temperature", "Air temperature", "Humidity", "Sunlight"]
+    units = ["%", " C", " C", "%", " lux"]
+
+    def level(v):
+        return float((model.predict_proba(np.array([v]))[0] * model.classes_).sum()) / 2 * 100
+
+    now, out = level(values), []
+    for i, name in enumerate(names):
+        trial = list(values)
+        trial[i] = comfort[i]
+        effect = round(now - level(trial))
+        out.append({"name": name, "effect": effect,
+                    "text": f"{name} is {values[i]:.0f}{units[i]} (comfortable: about {comfort[i]}{units[i]})"})
+    return sorted(out, key=lambda x: -x["effect"])
+
+
 def assess(soil, soil_t, air_t, hum, lux):
     """Missing weather values fall back to typical figures; missing soil is a fault."""
     soil_t = 25 if soil_t is None else soil_t
@@ -97,7 +116,7 @@ def assess(soil, soil_t, air_t, hum, lux):
     if soil is None:
         return {"code": 1, "status": "SOIL SENSOR FAULT", "confidence": None,
                 "risk_score": None, "irrigation_mins": 0,
-                "advice": "The soil moisture probe is not giving a valid reading.",
+                "advice": "The soil moisture probe is not giving a valid reading.", "reasons": [],
                 "actions": ["Check the probe wiring and power.",
                             "Check the soil by hand before watering."]}
     X = np.array([[soil, soil_t, air_t, hum, lux]])
@@ -108,7 +127,8 @@ def assess(soil, soil_t, air_t, hum, lux):
     return {"code": code, "status": status,
             "confidence": round(float(probs.max()) * 100, 1),
             "risk_score": int(round(float(risk_score(soil, soil_t, air_t, hum, lux)))),
-            "irrigation_mins": mins, "advice": advice, "actions": actions}
+            "irrigation_mins": mins, "advice": advice, "actions": actions,
+            "reasons": explain([soil, soil_t, air_t, hum, lux])}
 
 
 # ---------- State (held in memory: cleared when Render restarts) ----------
@@ -339,6 +359,67 @@ def drought():
     today = datetime.now(EAT).strftime("%Y-%m-%d")
     return {**outlook_from(long_weather(lat, lon), today, soil),
             "lat": lat, "lon": lon, "location_source": source}
+
+
+_sat = {"at": 0.0, "data": None, "place": None}
+POWER = "https://power.larc.nasa.gov/api/temporal/"
+MONTHS = "JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split()
+
+
+def satellite_data(lat, lon):
+    """Last 30 available days from NASA POWER, compared with the long-term normal."""
+    place = (round(lat, 2), round(lon, 2))
+    if place != _sat["place"]:
+        _sat.update(at=0.0, data=None, place=place)
+    if time.time() - _sat["at"] > 6 * 3600:
+        try:
+            today = datetime.now(EAT)
+            q = {"community": "AG", "latitude": lat, "longitude": lon, "format": "JSON"}
+            r = httpx.get(POWER + "daily/point", timeout=25, params={
+                **q, "parameters": "PRECTOTCORR,T2M,RH2M,GWETROOT",
+                "start": (today - timedelta(days=50)).strftime("%Y%m%d"),
+                "end": today.strftime("%Y%m%d")})
+            r.raise_for_status()
+            d = r.json()["properties"]["parameter"]
+            keys = list(d)
+            days = sorted(k for k in d["PRECTOTCORR"]
+                          if all(d[p].get(k, -999) > -900 for p in keys))[-30:]
+            if not days:
+                raise ValueError("no data")
+            r2 = httpx.get(POWER + "climatology/point", timeout=25,
+                           params={**q, "parameters": "PRECTOTCORR"})
+            r2.raise_for_status()
+            normal_mm_day = r2.json()["properties"]["parameter"]["PRECTOTCORR"]
+            normal = sum(normal_mm_day[MONTHS[int(k[4:6]) - 1]] for k in days)
+            rain = sum(d["PRECTOTCORR"][k] for k in days)
+            mean = lambda p: sum(d[p][k] for k in days) / len(days)
+            _sat.update(at=time.time(), data={
+                "dates": [f"{k[:4]}-{k[4:6]}-{k[6:]}" for k in days],
+                "rain": [round(d["PRECTOTCORR"][k], 1) for k in days],
+                "rain_total": round(rain, 1), "rain_normal": round(normal, 1),
+                "percent_of_normal": round(rain / normal * 100) if normal > 1 else None,
+                "air_temp": round(mean("T2M"), 1), "humidity": round(mean("RH2M")),
+                "soil_wetness": round(mean("GWETROOT") * 100)})
+        except (httpx.HTTPError, KeyError, ValueError, TypeError):
+            if _sat["data"] is None:
+                raise HTTPException(503, "Satellite data not available right now")
+    return _sat["data"]
+
+
+@app.get("/api/satellite")
+def satellite():
+    lat, lon, _ = position()
+    sat = dict(satellite_data(lat, lon))
+    try:        # the weather model's rain for exactly the same dates
+        wanted = set(sat["dates"])
+        hit = [x["rain"] for x in long_weather(lat, lon) if x["date"] in wanted]
+        sat.update(model_rain=round(sum(hit), 1), model_days=len(hit))
+    except HTTPException:
+        sat.update(model_rain=None, model_days=0)
+    last = readings[-1] if readings else None
+    sat["ours"] = None if not last else {
+        k: last[k] for k in ("soil_moisture", "air_temp", "humidity", "time_eat")}
+    return sat
 
 
 @app.get("/api/forecast")
