@@ -153,9 +153,13 @@ class Packet(Sensors):
     sms_sent: bool = False
 
 
+# changes whenever the dashboard or server code changes, so open browsers can reload
+VERSION = str(hash((BASE / "static" / "index.html").read_bytes() + Path(__file__).read_bytes()))
+
+
 @app.get("/")
 def home():
-    return FileResponse(BASE / "static" / "index.html")
+    return FileResponse(BASE / "static" / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/api/model")
@@ -165,7 +169,7 @@ def model_info():
 
 @app.get("/api/ping")
 def ping():
-    return {"status": "online"}
+    return {"status": "online", "version": VERSION}
 
 
 @app.post("/api/telemetry")
