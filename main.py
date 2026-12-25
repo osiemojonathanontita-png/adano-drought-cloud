@@ -575,3 +575,607 @@ def export_csv():
         w.writerow(safe)
     return Response(out.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": "attachment; filename=adano_readings.csv"})
+
+
+# ================= Environmental intelligence: areas, outlook, history, validation, field =================
+import json
+import math
+import re
+import threading
+
+from fastapi import Query
+
+LEVELS = ["Normal", "Watch", "Moderate drought", "Severe drought", "Extreme drought"]
+
+
+def level_of(index):
+    """One classification used everywhere. The limits are this project's own choice."""
+    return int(np.digitize(index, [30, 45, 65, 80]))
+
+
+def index_of(soil, air_t, hum, lux=40000):
+    return int(round(float(risk_score(soil, air_t, air_t, hum, lux))))
+
+
+# name, latitude, longitude of Kenyan county headquarters (approximate)
+PLACES = [(n, float(a), float(o)) for n, a, o in (s.split(",") for s in (
+    "Mombasa,-4.04,39.67;Kwale,-4.17,39.45;Kilifi,-3.63,39.85;Hola,-1.50,40.03;Lamu,-2.27,40.90;"
+    "Voi,-3.40,38.56;Garissa,-0.45,39.65;Wajir,1.75,40.06;Mandera,3.94,41.86;Marsabit,2.33,37.99;"
+    "Isiolo,0.35,37.58;Meru,0.05,37.65;Chuka,-0.33,37.65;Embu,-0.54,37.46;Kitui,-1.37,38.01;"
+    "Machakos,-1.52,37.26;Wote,-1.78,37.63;Nyandarua,-0.27,36.38;Nyeri,-0.42,36.95;Kerugoya,-0.50,37.28;"
+    "Muranga,-0.72,37.15;Kiambu,-1.17,36.83;Lodwar,3.12,35.60;Kapenguria,1.24,35.11;Maralal,1.10,36.70;"
+    "Kitale,1.02,35.00;Eldoret,0.51,35.27;Iten,0.67,35.51;Kapsabet,0.20,35.10;Kabarnet,0.49,35.74;"
+    "Nanyuki,0.01,37.07;Nakuru,-0.30,36.07;Narok,-1.08,35.87;Kajiado,-1.85,36.78;Kericho,-0.37,35.29;"
+    "Bomet,-0.78,35.34;Kakamega,0.28,34.75;Vihiga,0.08,34.72;Bungoma,0.57,34.56;Busia,0.46,34.11;"
+    "Siaya,0.06,34.29;Kisumu,-0.09,34.77;Homa Bay,-0.53,34.46;Migori,-1.06,34.47;Kisii,-0.68,34.77;"
+    "Nyamira,-0.57,34.93;Nairobi,-1.29,36.82").split(";"))]
+
+_cache = {}
+_cache_lock = threading.Lock()
+
+
+def cached(key, ttl, make):
+    """Keep good answers; after a failure wait a minute and reuse the old answer if there is one."""
+    now = time.time()
+    hit = _cache.get(key)
+    if hit and (now - hit["at"] < ttl or now - hit["failed"] < 60):
+        if hit["data"] is None:
+            raise HTTPException(503, "Data source not available right now")
+        return hit["data"]
+    try:
+        data = make()
+    except (httpx.HTTPError, KeyError, IndexError, ValueError, TypeError, ZeroDivisionError):
+        with _cache_lock:
+            _cache[key] = {"at": hit["at"] if hit else 0, "failed": now,
+                           "data": hit["data"] if hit else None}
+        if hit and hit["data"] is not None:
+            return hit["data"]
+        raise HTTPException(503, "Data source not available right now")
+    with _cache_lock:
+        if len(_cache) > 150:
+            for old in sorted(_cache, key=lambda k: _cache[k]["at"])[:50]:
+                _cache.pop(old, None)
+        _cache[key] = {"at": now, "failed": 0, "data": data}
+    return data
+
+
+def get_json(url, params, timeout=25):
+    r = httpx.get(url, params=params, timeout=timeout)
+    r.raise_for_status()
+    return r.json()
+
+
+def today_str():
+    return datetime.now(EAT).strftime("%Y-%m-%d")
+
+
+def stamp():
+    return datetime.now(EAT).strftime("%Y-%m-%d %H:%M EAT")
+
+
+def num(v, d=0.0):
+    return d if v is None else v
+
+
+def balance(rain, et0, start=50.0):
+    out, soil = [], start
+    for r, e in zip(rain, et0):
+        soil = water_step(soil, num(r), num(e))
+        out.append(soil)
+    return out
+
+
+FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
+NOW_VARS = ("temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m,"
+            "wind_direction_10m,weather_code,soil_moisture_0_to_7cm")
+
+
+def make_regions(points):
+    j = get_json(FORECAST_URL, {
+        "latitude": ",".join(str(p[1]) for p in points),
+        "longitude": ",".join(str(p[2]) for p in points),
+        "daily": "precipitation_sum,et0_fao_evapotranspiration", "current": NOW_VARS,
+        "past_days": 30, "forecast_days": 16, "timezone": "Africa/Nairobi"}, timeout=40)
+    j = j if isinstance(j, list) else [j]
+    today, out = today_str(), []
+    for (name, lat, lon), x in zip(points, j):
+        d, c = x["daily"], x["current"]
+        i0 = next((i for i, t in enumerate(d["time"]) if t >= today), 30)
+        rain = [num(v) for v in d["precipitation_sum"]]
+        et0 = [num(v) for v in d["et0_fao_evapotranspiration"]]
+        soil = balance(rain, et0)
+        air, hum = num(c["temperature_2m"], 25), num(c["relative_humidity_2m"], 55)
+        sm = c.get("soil_moisture_0_to_7cm")
+        out.append({
+            "name": name, "lat": lat, "lon": lon, "temp": c["temperature_2m"], "hum": c["relative_humidity_2m"],
+            "rain_now": c["precipitation"], "wind": c["wind_speed_10m"], "wind_dir": c["wind_direction_10m"],
+            "code": c["weather_code"], "soil_model": None if sm is None else round(sm * 100, 1),
+            "soil": round(soil[i0]), "rain30": round(sum(rain[:i0])), "rain7": round(sum(rain[i0:i0 + 7])),
+            "rain16": round(sum(rain[i0:])), "et30": round(sum(et0[:i0])),
+            "f_rain": [round(v, 1) for v in rain[i0:]], "f_et0": [round(v, 1) for v in et0[i0:]],
+            "f_soil": [round(v) for v in soil[i0:]],
+            "index": index_of(soil[i0], air, hum)})
+    for r in out:
+        r["level"] = level_of(r["index"])
+    return out
+
+
+@app.get("/api/regions")
+def regions():
+    lat, lon, source = position()
+    pts = [("Our farm", round(lat, 2), round(lon, 2))] + PLACES
+    data = cached(("regions", pts[0][1], pts[0][2]), 3600, lambda: {"updated": stamp(), "areas": make_regions(pts)})
+    return {**data, "levels": LEVELS, "location_source": source}
+
+
+@app.get("/api/point")
+def point(lat: float = Query(..., ge=-90, le=90), lon: float = Query(..., ge=-180, le=180)):
+    lat, lon = round(lat, 2), round(lon, 2)
+
+    def make():
+        j = get_json(FORECAST_URL, {"latitude": lat, "longitude": lon, "timezone": "auto",
+                                    "daily": DAILY, "current": NOW_VARS + ",apparent_temperature,surface_pressure",
+                                    "forecast_days": 7})
+        d = j["daily"]
+        keys = {"code": "weather_code", "tmax": "temperature_2m_max", "tmin": "temperature_2m_min",
+                "rain": "precipitation_sum", "chance": "precipitation_probability_max",
+                "humidity": "relative_humidity_2m_mean", "wind": "wind_speed_10m_max",
+                "et0": "et0_fao_evapotranspiration"}
+        days = [{"date": t, **{k: d[v][i] for k, v in keys.items()}} for i, t in enumerate(d["time"])]
+        return {"current": j["current"], "days": days, "updated": stamp()}
+    return cached(("point", lat, lon), 900, make)
+
+
+ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
+
+
+def archive(lat, lon, start, end, soil=False):
+    """Daily rain, temperature and evaporation from the ERA5 based archive."""
+    def make():
+        p = {"latitude": lat, "longitude": lon, "start_date": start, "end_date": end,
+             "timezone": "Africa/Nairobi",
+             "daily": "precipitation_sum,temperature_2m_max,temperature_2m_min,et0_fao_evapotranspiration"}
+        if soil:
+            p["hourly"] = "soil_moisture_0_to_7cm"
+        j = get_json(ARCHIVE_URL, p, timeout=45)
+        d = j["daily"]
+        keep = [i for i, v in enumerate(d["precipitation_sum"]) if v is not None]
+        out = {"date": [d["time"][i] for i in keep]}
+        for k, v in (("rain", "precipitation_sum"), ("tmax", "temperature_2m_max"),
+                     ("tmin", "temperature_2m_min"), ("et0", "et0_fao_evapotranspiration")):
+            out[k] = [d[v][i] for i in keep]
+        if soil:
+            h = j["hourly"]["soil_moisture_0_to_7cm"]
+            vals = []
+            for i in keep:
+                day = [x for x in h[i * 24:i * 24 + 24] if x is not None]
+                vals.append(round(sum(day) / len(day) * 100, 1) if day else None)
+            out["soil_model"] = vals
+        return out
+    return cached(("arch", lat, lon, start, end, soil), 12 * 3600, make)
+
+
+def shift(date, days):
+    return (datetime.strptime(date, "%Y-%m-%d") + timedelta(days=days)).strftime("%Y-%m-%d")
+
+
+@app.get("/api/history")
+def history(start: str, end: str, lat: float = Query(..., ge=-90, le=90), lon: float = Query(..., ge=-180, le=180)):
+    try:
+        a, b = datetime.strptime(start, "%Y-%m-%d"), datetime.strptime(end, "%Y-%m-%d")
+    except ValueError:
+        raise HTTPException(422, "Dates must look like 2025-01-31")
+    last = datetime.strptime(shift(today_str(), -6), "%Y-%m-%d")
+    b = min(b, last)
+    a = max(a, datetime(1990, 1, 1), b - timedelta(days=3660))
+    if a >= b:
+        raise HTTPException(422, "Choose a start date before the end date")
+    d = archive(round(lat, 2), round(lon, 2), a.strftime("%Y-%m-%d"), b.strftime("%Y-%m-%d"), soil=True)
+    return {**d, "soil_balance": [round(v) for v in balance(d["rain"], d["et0"])],
+            "source": "Open-Meteo historical weather, ERA5 based"}
+
+
+ENSEMBLES = ("gfs_seamless", "ncep_gefs_seamless", "icon_seamless", "dwd_icon_seamless_eps")
+
+
+def ensemble(lat, lon):
+    def make():
+        for model_name in ENSEMBLES:
+            try:
+                d = get_json("https://ensemble-api.open-meteo.com/v1/ensemble", {
+                    "latitude": lat, "longitude": lon, "models": model_name, "forecast_days": 16,
+                    "daily": "precipitation_sum,et0_fao_evapotranspiration", "timezone": "Africa/Nairobi"}, 40)["daily"]
+            except (httpx.HTTPError, KeyError, ValueError):
+                continue
+            members = []
+            for key in d:
+                if key.startswith("precipitation_sum") and any(v is not None for v in d[key]):
+                    et = d.get(key.replace("precipitation_sum", "et0_fao_evapotranspiration"))
+                    members.append((d[key], et if et and any(v is not None for v in et) else None))
+            if len(members) >= 5:
+                return {"model": model_name, "date": d["time"], "members": members}
+        raise ValueError("no ensemble")
+    return cached(("ens", lat, lon), 3 * 3600, make)
+
+
+@app.get("/api/outlook")
+def area_outlook(lat: float = Query(..., ge=-90, le=90), lon: float = Query(..., ge=-180, le=180)):
+    """Probability, deficit and longer outlook for one place. Each part may be unavailable on its own."""
+    lat, lon = round(lat, 2), round(lon, 2)
+    today, out = today_str(), {"lat": lat, "lon": lon, "short": None, "long": None, "deficit": None}
+    flat, flon, _ = position()
+    last = readings[-1] if readings else None
+    ours = (abs(flat - lat) < .05 and abs(flon - lon) < .05 and last and last["soil_moisture"] is not None
+            and time.time() - last["epoch"] < 6 * 3600)
+    try:
+        days = long_weather_at(lat, lon)
+    except HTTPException:
+        return {**out, "soil_now": None}
+    i0 = next((i for i, d in enumerate(days) if d["date"] >= today), 30)
+    soil0 = last["soil_moisture"] if ours else balance([d["rain"] for d in days[:i0 + 1]],
+                                                       [d["et0"] for d in days[:i0 + 1]])[-1]
+    out.update(soil_now=round(soil0), soil_source="farm sensor" if ours else "estimated from 30 days of weather",
+               updated=stamp())
+    try:
+        e = ensemble(lat, lon)
+        fallback = [d["et0"] for d in days[i0:]]
+        paths = []
+        for rain, et in e["members"]:
+            soil, path = soil0, []
+            for i, r in enumerate(rain):
+                ev = et[i] if et and et[i] is not None else fallback[min(i, len(fallback) - 1)]
+                soil = water_step(soil, num(r), ev) if i else soil0
+                path.append(soil)
+            paths.append(path)
+        a = np.array(paths)
+        prob = lambda day, limit: round(float((a[:, min(day, a.shape[1] - 1)] < limit).mean()) * 100)
+        out["short"] = {"model": e["model"], "members": len(paths), "date": e["date"],
+                        "p7": prob(6, DRY), "p14": prob(13, DRY), "p7_severe": prob(6, VERY_DRY),
+                        "p14_severe": prob(13, VERY_DRY),
+                        "median": [round(float(v)) for v in np.median(a, axis=0)],
+                        "low": [round(float(v)) for v in np.percentile(a, 10, axis=0)],
+                        "high": [round(float(v)) for v in np.percentile(a, 90, axis=0)]}
+    except HTTPException:
+        pass
+    try:
+        end = shift(today, -7)
+        year = int(today[:4])
+        h = archive(lat, lon, f"{year - 10}-01-01", end)
+        at = {d: i for i, d in enumerate(h["date"])}
+        md = today[4:] if today[4:] != "-02-29" else "-02-28"
+        horizons = {30: [], 60: [], 90: []}
+        rains = {30: [], 60: [], 90: []}
+        past = {30: [], 90: []}
+        for y in range(year - 10, year):
+            i = at.get(f"{y}{md}")
+            if i is None:
+                continue
+            if i + 90 < len(h["date"]):
+                path = balance(h["rain"][i:i + 90], h["et0"][i:i + 90], soil0)
+                for n in horizons:
+                    horizons[n].append(path[n - 1])
+                    rains[n].append(sum(h["rain"][i:i + n]))
+            for n in past:
+                if i - n >= 0:
+                    past[n].append(sum(h["rain"][i - n:i]))
+        if horizons[90]:
+            out["long"] = {"years": len(horizons[90]), "horizons": [
+                {"days": n, "p_drought": round(sum(v < DRY for v in horizons[n]) / len(horizons[n]) * 100),
+                 "typical_rain": round(float(np.median(rains[n])))} for n in horizons],
+                "season_rain120": round(float(np.median(rains[90])) * 4 / 3)}
+        recent = archive_recent(lat, lon)
+        deficit = {}
+        for n in past:
+            if past[n] and recent:
+                now_rain = sum(d for d in recent[-n:])
+                normal = sum(past[n]) / len(past[n])
+                deficit[str(n)] = {"rain": round(now_rain), "normal": round(normal),
+                                   "percent": round(now_rain / normal * 100) if normal > 5 else None}
+        out["deficit"] = deficit or None
+    except HTTPException:
+        pass
+    return out
+
+
+def archive_recent(lat, lon):
+    """Daily rain for the last 92 days from the forecast service."""
+    def make():
+        d = get_json(FORECAST_URL, {"latitude": lat, "longitude": lon, "past_days": 92, "forecast_days": 1,
+                                    "daily": "precipitation_sum", "timezone": "Africa/Nairobi"})["daily"]
+        return [num(v) for v in d["precipitation_sum"][:-1]]
+    return cached(("recent", lat, lon), 6 * 3600, make)
+
+
+def long_weather_at(lat, lon):
+    def make():
+        d = get_json(FORECAST_URL, {"latitude": lat, "longitude": lon, "timezone": "Africa/Nairobi",
+                                    "daily": "precipitation_sum,et0_fao_evapotranspiration",
+                                    "past_days": 30, "forecast_days": 16})["daily"]
+        return [{"date": t, "rain": num(d["precipitation_sum"][i]), "et0": num(d["et0_fao_evapotranspiration"][i])}
+                for i, t in enumerate(d["time"])]
+    return cached(("long", lat, lon), 3600, make)
+
+
+MODIS = "https://modis.ornl.gov/rst/api/v1/MOD13Q1/subset"
+
+
+@app.get("/api/vegetation")
+def vegetation(lat: float = Query(..., ge=-90, le=90), lon: float = Query(..., ge=-180, le=180)):
+    """Vegetation greenness (NDVI) measured by the NASA MODIS satellite, 16 day composites."""
+    lat, lon = round(lat, 3), round(lon, 3)
+
+    def make():
+        now = datetime.now(EAT)
+        codes = [(y, d) for y in range(now.year - 3, now.year + 1) for d in range(1, 366, 16)
+                 if datetime(y, 1, 1) + timedelta(days=d - 1) <= now.replace(tzinfo=None)]
+        codes = codes[-70:]
+        rows = []
+        for k in range(0, len(codes), 10):
+            chunk = codes[k:k + 10]
+            r = httpx.get(MODIS, timeout=30, headers={"Accept": "application/json"}, params={
+                "latitude": lat, "longitude": lon, "band": "250m_16_days_NDVI",
+                "startDate": "A%d%03d" % chunk[0], "endDate": "A%d%03d" % chunk[-1],
+                "kmAboveBelow": 0, "kmLeftRight": 0})
+            if r.status_code != 200:
+                continue
+            for s in r.json().get("subset", []):
+                v = s["data"][0]
+                if v > -2000:
+                    code = s["modis_date"]
+                    day = datetime(int(code[1:5]), 1, 1) + timedelta(days=int(code[5:]) - 1)
+                    rows.append({"date": day.strftime("%Y-%m-%d"), "doy": int(code[5:]), "ndvi": round(v * 0.0001, 3)})
+        if not rows:
+            raise ValueError("no vegetation data")
+        latest = rows[-1]
+        same = [x["ndvi"] for x in rows[:-1] if x["doy"] == latest["doy"]]
+        normal = round(sum(same) / len(same), 3) if same else None
+        return {"series": rows, "latest": latest, "normal": normal, "years_compared": len(same),
+                "source": "NASA MODIS MOD13Q1, ORNL DAAC"}
+    return cached(("veg", lat, lon), 24 * 3600, make)
+
+
+def scores(pred, obs):
+    pairs = [(p, o) for p, o in zip(pred, obs) if p is not None and o is not None]
+    if len(pairs) < 10:
+        return None
+    a = np.array(pairs, dtype=float)
+    e = a[:, 0] - a[:, 1]
+    return {"n": len(pairs), "mae": round(float(np.abs(e).mean()), 2), "rmse": round(float(np.sqrt((e ** 2).mean())), 2),
+            "bias": round(float(e.mean()), 2)}
+
+
+def corr(x, y):
+    pairs = [(p, o) for p, o in zip(x, y) if p is not None and o is not None]
+    if len(pairs) < 30:
+        return None
+    a = np.array(pairs, dtype=float)
+    if a[:, 0].std() == 0 or a[:, 1].std() == 0:
+        return None
+    return round(float(np.corrcoef(a[:, 0], a[:, 1])[0, 1]), 2)
+
+
+def power_daily(lat, lon, start, end):
+    def make():
+        d = get_json(POWER + "daily/point", {
+            "community": "AG", "latitude": lat, "longitude": lon, "format": "JSON",
+            "parameters": "PRECTOTCORR,T2M,GWETROOT",
+            "start": start.replace("-", ""), "end": end.replace("-", "")}, 45)["properties"]["parameter"]
+        out = {}
+        for name, key in (("rain", "PRECTOTCORR"), ("temp", "T2M"), ("wet", "GWETROOT")):
+            out[name] = {f"{k[:4]}-{k[4:6]}-{k[6:]}": v for k, v in d[key].items() if v > -900}
+        return out
+    return cached(("power", lat, lon, start, end), 12 * 3600, make)
+
+
+@app.get("/api/validation")
+def validation(lat: float = Query(..., ge=-90, le=90), lon: float = Query(..., ge=-180, le=180)):
+    """Scores calculated from past data. A part with no data stays empty."""
+    lat, lon = round(lat, 2), round(lon, 2)
+    today = today_str()
+    out = {"forecast": None, "soil": None, "ahead": None, "ground": None, "updated": stamp()}
+    try:        # forecasts issued 1, 3 and 5 days earlier against NASA observations
+        def make():
+            names = [f"{v}_previous_day{n}" for v in ("temperature_2m", "precipitation") for n in (1, 3, 5)]
+            return get_json("https://previous-runs-api.open-meteo.com/v1/forecast", {
+                "latitude": lat, "longitude": lon, "hourly": ",".join(names), "past_days": 92,
+                "forecast_days": 1, "timezone": "Africa/Nairobi"}, 45)["hourly"]
+        h = cached(("prev", lat, lon), 12 * 3600, make)
+        dates = [h["time"][i][:10] for i in range(0, len(h["time"]), 24)]
+
+        def daily(key, total):
+            vals = []
+            for i in range(0, len(h["time"]), 24):
+                day = [x for x in h[key][i:i + 24] if x is not None]
+                vals.append(round(sum(day) if total else sum(day) / len(day), 2) if len(day) >= 20 else None)
+            return vals
+        obs = power_daily(lat, lon, dates[0], today)
+        o_t = [obs["temp"].get(d) for d in dates]
+        o_r = [obs["rain"].get(d) for d in dates]
+        leads = []
+        for n in (1, 3, 5):
+            t = daily(f"temperature_2m_previous_day{n}", False)
+            r = daily(f"precipitation_previous_day{n}", True)
+            wet = [(p >= 1) == (o >= 1) for p, o in zip(r, o_r) if p is not None and o is not None]
+            leads.append({"lead": n, "temp": scores(t, o_t), "rain": scores(r, o_r),
+                          "rain_day_match": round(sum(wet) / len(wet) * 100) if len(wet) >= 10 else None,
+                          "temp_series": t, "rain_series": r})
+        out["forecast"] = {"date": dates, "obs_temp": o_t, "obs_rain": o_r, "leads": leads}
+    except HTTPException:
+        pass
+    try:        # our water balance against two independent soil estimates, and a 7 day ahead hindcast
+        year = int(today[:4])
+        end = shift(today, -7)
+        h = archive(lat, lon, f"{year - 6}-01-01", end, soil=True)
+        bal = balance(h["rain"], h["et0"])
+        n = len(bal)
+        i0 = max(0, n - 365)
+        try:
+            wet = power_daily(lat, lon, h["date"][i0], h["date"][-1])["wet"]
+        except HTTPException:
+            wet = {}
+        nasa = [None if wet.get(d) is None else round(wet[d] * 100) for d in h["date"][i0:]]
+        out["soil"] = {"date": h["date"][i0:], "ours": [round(v) for v in bal[i0:]],
+                       "era5": h["soil_model"][i0:], "nasa": nasa,
+                       "r_era5": corr(bal[i0:], h["soil_model"][i0:]), "r_nasa": corr(bal[i0:], nasa)}
+        by_day = {}
+        for i in range(n - 365):
+            by_day.setdefault(h["date"][i][5:], []).append(i)
+        dates, truth, model_p, persist = [], [], [], []
+        for t in range(i0, n - 7):
+            soil = bal[t]
+            for k in range(1, 8):
+                same = by_day.get(h["date"][t + k][5:])
+                if not same:
+                    break
+                soil = water_step(soil, sum(h["rain"][i] for i in same) / len(same),
+                                  sum(num(h["et0"][i]) for i in same) / len(same))
+            else:
+                dates.append(h["date"][t + 7])
+                truth.append(bal[t + 7])
+                model_p.append(soil)
+                persist.append(bal[t])
+
+        def rate(pred):
+            tp = sum(p < DRY and o < DRY for p, o in zip(pred, truth))
+            fp = sum(p < DRY and o >= DRY for p, o in zip(pred, truth))
+            fn = sum(p >= DRY and o < DRY for p, o in zip(pred, truth))
+            tn = len(truth) - tp - fp - fn
+            return {**(scores(pred, truth) or {}), "hit": tp, "false_alarm": fp, "missed": fn, "correct_clear": tn,
+                    "accuracy": round((tp + tn) / len(truth) * 100, 1)}
+        if len(truth) > 30:
+            out["ahead"] = {"date": dates, "truth": [round(v) for v in truth], "pred": [round(v) for v in model_p],
+                            "model": rate(model_p), "persistence": rate(persist)}
+    except HTTPException:
+        pass
+    try:        # our own station against the weather model for the same hours
+        flat, flon, _ = position()
+        rows = list(readings)
+        if rows and abs(flat - lat) < .05 and abs(flon - lon) < .05:
+            def make():
+                return get_json(FORECAST_URL, {"latitude": lat, "longitude": lon, "past_days": 2, "forecast_days": 1,
+                                               "hourly": "temperature_2m,relative_humidity_2m,soil_moisture_0_to_7cm",
+                                               "timezone": "Africa/Nairobi"})["hourly"]
+            h = cached(("ground", lat, lon), 3600, make)
+            at = {t: i for i, t in enumerate(h["time"])}
+            hours = {}
+            for r in rows:
+                hours.setdefault(r["time_eat"][:10] + "T" + r["time_eat"][11:13] + ":00", []).append(r)
+            table = []
+            for t, group in sorted(hours.items()):
+                if t not in at:
+                    continue
+                mean = lambda k: (lambda v: round(sum(v) / len(v), 1) if v else None)(
+                    [g[k] for g in group if g[k] is not None])
+                table.append({"time": t, "temp": mean("air_temp"), "hum": mean("humidity"),
+                              "model_temp": h["temperature_2m"][at[t]], "model_hum": h["relative_humidity_2m"][at[t]],
+                              "soil": mean("soil_moisture"), "model_soil": (lambda v: None if v is None else round(v * 100, 1))(
+                                  h.get("soil_moisture_0_to_7cm", [None] * len(h["time"]))[at[t]])})
+            if table:
+                diff = lambda a, b: (lambda v: round(sum(v) / len(v), 1) if v else None)(
+                    [abs(x[a] - x[b]) for x in table if x[a] is not None and x[b] is not None])
+                out["ground"] = {"rows": table[-48:], "temp_diff": diff("temp", "model_temp"),
+                                 "hum_diff": diff("hum", "model_hum")}
+    except HTTPException:
+        pass
+    return out
+
+
+# ---------- Field reports and SMS (kept in a file; Render's free plan clears it on restart) ----------
+REPORTS_FILE = BASE / "reports.json"
+CATEGORIES = ["Water shortage", "Rainfall", "Soil condition", "Vegetation", "Agriculture", "Livestock", "Drought", "Other"]
+WORDS = {"Water shortage": "water maji borehole well tank river dry tap", "Rainfall": "rain mvua rainfall shower flood",
+         "Soil condition": "soil udongo ground crack", "Vegetation": "grass pasture tree leaves vegetation",
+         "Agriculture": "crop maize mahindi beans farm seed harvest", "Livestock": "cow goat sheep cattle ng'ombe mbuzi animal",
+         "Drought": "drought ukame"}
+report_lock = threading.Lock()
+try:
+    reports = json.loads(REPORTS_FILE.read_text())
+except (OSError, ValueError):
+    reports = []
+
+
+class Report(BaseModel):
+    category: str = Field(max_length=30)
+    severity: str = Field(pattern="^(info|concern|urgent)$")
+    text: str = Field(min_length=1, max_length=400)
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+    place: str = Field("", max_length=60)
+    rain_mm: Optional[float] = Field(None, ge=0, le=1000)
+    water: str = Field("", max_length=30)
+    soil: str = Field("", max_length=30)
+    vegetation: str = Field("", max_length=30)
+
+
+class Sms(BaseModel):
+    sender: str = Field(max_length=20)
+    text: str = Field(min_length=1, max_length=400)
+
+
+def save_report(row):
+    with report_lock:
+        row["id"] = int(time.time() * 1000)
+        row["time"] = datetime.now(EAT).strftime("%Y-%m-%d %H:%M")
+        reports.append(row)
+        del reports[:-500]
+        try:
+            REPORTS_FILE.write_text(json.dumps(reports))
+        except OSError:
+            pass
+    return row
+
+
+@app.get("/api/reports")
+def get_reports():
+    return {"reports": reports, "categories": CATEGORIES}
+
+
+@app.post("/api/reports")
+def add_report(r: Report, x_api_key: str = Header(None)):
+    if x_api_key != API_KEY:
+        raise HTTPException(401, "Wrong access code")
+    return save_report({**r.model_dump(), "source": "field log"})
+
+
+@app.post("/api/sms")
+def add_sms(s: Sms, x_api_key: str = Header(None)):
+    """For the GSM module or an SMS gateway to forward messages it receives."""
+    if x_api_key != API_KEY:
+        raise HTTPException(401, "Invalid API key")
+    low = s.text.lower()
+    tokens = set(re.findall(r"[a-z']+", low))
+    hits = {c: len(tokens & set(w.split())) for c, w in WORDS.items()}
+    category = max(hits, key=hits.get) if any(hits.values()) else "Other"
+    urgent = tokens & {"urgent", "help", "dharura", "dying", "emergency", "haraka", "no"}
+    concern = tokens & {"dry", "drought", "ukame", "shortage", "little", "low"}
+    lat, lon, _ = position()
+    hidden = "***" + s.sender[-3:]          # never show a full phone number on the dashboard
+    return save_report({"category": category, "severity": "urgent" if urgent else "concern" if concern else "info",
+                        "text": s.text, "lat": lat, "lon": lon, "place": "Reported by SMS, location assumed at farm",
+                        "source": "SMS " + hidden})
+
+
+# ---------- Warning history ----------
+warnings_log = []
+_warned = {}
+
+
+@app.get("/api/warnings")
+def warning_list():
+    """Current level for the farm and each county, with a record of changes."""
+    data = regions()
+    areas = data["areas"]
+    last = readings[-1] if readings else None
+    now = []
+    for a in areas:
+        level, basis = a["level"], "weather data"
+        if a["name"] == "Our farm" and last and last["risk_score"] is not None and time.time() - last["epoch"] < 6 * 3600:
+            level, basis = level_of(last["risk_score"]), "farm sensor"
+        ahead = level_of(index_of(a["f_soil"][min(7, len(a["f_soil"]) - 1)], num(a["temp"], 25), num(a["hum"], 55)))
+        now.append({"name": a["name"], "lat": a["lat"], "lon": a["lon"], "level": level, "in7": ahead, "basis": basis})
+        before = _warned.get(a["name"])
+        if level != before and (before is not None or (a["name"] == "Our farm" and level >= 2)):
+            warnings_log.append({"time": stamp(), "name": a["name"], "from": before, "to": level, "basis": basis})
+        _warned[a["name"]] = level
+    del warnings_log[:-200]
+    return {"now": now, "history": warnings_log[::-1], "updated": data["updated"], "levels": LEVELS}
