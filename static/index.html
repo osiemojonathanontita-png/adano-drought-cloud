@@ -737,7 +737,7 @@ iframe{width:100%;height:320px;border:0;border-radius:12px}
 /* overview */
 .hero2{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:18px;margin-bottom:16px}
 .globebox{position:relative;background:radial-gradient(circle at 50% 45%,#12305c,#020713 75%);border:1px solid var(--line);border-radius:18px;overflow:hidden;display:flex;flex-direction:column}
-#globe{width:100%;height:540px;cursor:grab;touch-action:none}#globe:active{cursor:grabbing}
+#globe{width:100%;height:600px;cursor:grab;touch-action:none}#globe:active{cursor:grabbing}
 .gtools{display:flex;gap:6px;flex-wrap:wrap;padding:10px 12px;align-items:center}
 .gtools .btn{margin:0;padding:6px 11px;font-size:12px}.gtools select{padding:5px 8px;font-size:12px}
 .gwrap{position:relative}.gbadge{position:absolute;left:12px;top:10px;pointer-events:none}
@@ -802,10 +802,16 @@ iframe{width:100%;height:320px;border:0;border-radius:12px}
 .refs a{overflow-wrap:anywhere}
 footer{text-align:center;color:var(--muted);font-size:12px;padding:22px;border-top:1px solid var(--line)}
 @media(max-width:1100px){.hero2{grid-template-columns:minmax(0,1fr)}.journey{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}.pipe{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:860px){.sidebar{transform:translateX(-100%);transition:transform .3s}.sidebar.open{transform:none;box-shadow:0 0 0 100vmax rgba(0,0,0,.55)}.main{margin-left:0}.menu{display:block}.header{flex-wrap:wrap;padding:12px}.header>img{height:44px}.header h2{flex:1 1 100%;order:3}.header .pill{margin-left:auto}.page{padding:12px}#globe{height:390px}.map{height:360px}}
+@media(max-width:860px){.sidebar{transform:translateX(-100%);transition:transform .3s}.sidebar.open{transform:none;box-shadow:0 0 0 100vmax rgba(0,0,0,.55)}.main{margin-left:0}.menu{display:block}.header{flex-wrap:wrap;padding:12px}.header>img{height:44px}.header h2{flex:1 1 100%;order:3}.header .pill{margin-left:auto}.page{padding:12px}#globe{height:430px}.map{height:360px}}
 @media print{body *{visibility:hidden}#report,#report *{visibility:visible}#report{position:absolute;left:0;top:0;width:100%;background:#fff;color:#000;border:0;box-shadow:none}#report *{color:#000!important}#report .lv{border:1px solid #000}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.ticker span{padding-left:14px;white-space:normal}}
 #report:empty{display:none}
+.main:has(#p-home.active) .ticker{display:none}
+.hero2{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr)}@media(max-width:1100px){.hero2{grid-template-columns:minmax(0,1fr)}}
+.place .lead{color:var(--muted);margin-bottom:14px}.place h1{font-size:30px}.place .now{gap:16px;margin:12px 0}.place .now .sky{width:72px;height:72px}.place .now .big{font-size:40px}.facts{color:var(--muted)}
+.mini{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-bottom:12px}.mini div{background:rgba(255,255,255,.05);border-radius:10px;text-align:center;padding:6px 0;font-size:11.5px}.mini .sky{width:30px;height:30px;display:block;margin:2px auto}
+#pl-form{display:flex;gap:6px;margin-top:10px}#pl-form input{flex:1;min-width:0}#pl-form .btn{margin:0}#pl-found .btn{display:block;width:100%;text-align:left}
+#pl-where{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px}#pl-where div{background:rgba(255,255,255,.05);border-radius:10px;padding:7px 10px}#pl-where b{font-size:14px}
 </style>
 </head>
 <body>
@@ -835,24 +841,24 @@ footer{text-align:center;color:var(--muted);font-size:12px;padding:22px;border-t
 <div class="globebox">
  <div class="gtools"><button class="btn" data-view="earth">Earth</button><button class="btn" data-view="africa">Africa</button><button class="btn" data-view="kenya">Kenya</button><button class="btn" data-view="farm">Our farm</button>
   <select id="glayer" aria-label="Globe layer"><option value="risk">Drought risk</option><option value="soil">Soil moisture</option><option value="rain">Rain, next 7 days</option><option value="temp">Temperature now</option><option value="sat_rain">NASA rain, satellite</option><option value="sat_veg">NASA vegetation</option><option value="sat_temp">NASA land temperature</option></select>
+  <button class="btn" id="gdemo">Play demo</button><button class="btn" id="gstop">Live</button>
   <select id="gday" aria-label="Forecast day"><option value="0">Today</option><option value="3">+3 days</option><option value="7">+7 days</option><option value="10">+10 days</option><option value="15">+15 days</option></select></div>
  <div class="gwrap"><canvas id="globe" tabindex="0" aria-label="Interactive globe of drought conditions. Drag to rotate, use the plus and minus buttons to zoom."></canvas>
  <div class="gbadge" id="gbadge"></div>
  <div class="gzoom"><button class="btn" id="gz-in" aria-label="Zoom in">+</button><button class="btn" id="gz-out" aria-label="Zoom out">&minus;</button></div></div>
  <div id="ginfo" aria-live="polite">Loading area conditions...</div>
 </div>
-<div class="glass intro">
- <h1>Warning the farm before drought bites</h1>
- <p>An AI-based early warning system that watches our farm through field sensors, weather services and NASA satellites, predicts drought for its GPS location and tells the farmer what to do, on the web and by SMS.</p>
- <h4>The problem</h4><p>Drought is often noticed only when soil cracks and crops wilt, too late to save water or change what is planted.</p>
- <h4>Objectives</h4><p>Measure field conditions, predict when drought starts and how long it lasts, and turn that into water, crop and preparedness advice.</p>
- <h4>What it does</h4><div class="checks"><span><svg class="ic"><use href="#l-radio"/></svg>Live field and weather data</span><span><svg class="ic"><use href="#l-brain"/></svg>AI drought classification</span><span><svg class="ic"><use href="#l-activity"/></svg>Probability and timing</span><span><svg class="ic"><use href="#l-sliders-horizontal"/></svg>What-if simulation</span><span><svg class="ic"><use href="#l-wheat"/></svg>Crop and water advice</span><span><svg class="ic"><use href="#l-siren"/></svg>Early warnings and SMS</span></div>
- <h4>Why early prediction matters</h4><p>Days of notice allow water to be stored, planting to be delayed and livestock to be protected.</p>
+<div class="glass place">
+ <p class="lead">AI early warning that predicts drought and advises the farmer, by web and SMS.</p>
+ <div class="label"><svg class="ic"><use href="#l-map-pinned"/></svg>Served location <span class="badge b-live" id="pl-how">Finding...</span></div>
+ <h1 id="pl-name">--</h1><div class="where" id="pl-where"></div><p class="note" id="pl-coords"></p>
+ <div class="now" id="pl-now">Loading weather...</div>
+ <div class="mini" id="pl-days"></div><p id="pl-risk"></p>
+ <button class="btn b" id="pl-me">My location</button><button class="btn" id="pl-farm">Our farm</button>
+ <form id="pl-form"><input id="pl-q" placeholder="Search any town in Africa" aria-label="Search a town"><button class="btn" type="submit">Search</button></form>
+ <div id="pl-found"></div>
+ <p class="note">Weather by Open-Meteo. Place names by OpenStreetMap.</p>
 </div></div>
-<div class="glass block"><div class="label"><svg class="ic"><use href="#l-workflow"/></svg>How the globe prediction works </div><div class="journey"><div><svg class="ic"><use href="#l-database"/></svg>1. Collect from weather, satellite, station and field</div><div><svg class="ic"><use href="#l-filter"/></svg>2. Clean and integrate</div><div><svg class="ic"><use href="#l-brain"/></svg>3. AI model analysis</div><div><svg class="ic"><use href="#l-activity"/></svg>4. Drought prediction and risk</div><div><svg class="ic"><use href="#l-globe"/></svg>5. Shown on the globe</div><div><svg class="ic"><use href="#l-git-compare"/></svg>6. Compared with other sources</div><div><svg class="ic"><use href="#l-siren"/></svg>7. Warnings and advice</div></div>
- <button class="btn b" id="gdemo"><svg class="ic"><use href="#l-play"/></svg>Show the globe responding to new data</button><button class="btn" id="gstop"><svg class="ic"><use href="#l-rotate-ccw"/></svg>Stop, back to live</button>
- <div class="legend"><span class="badge b-live">Live</span> live data &nbsp; <span class="badge b-hist">Historical</span> past records &nbsp; <span class="badge b-fc">Forecast</span> weather forecast &nbsp; <span class="badge b-sim">Simulation</span> invented scenario</div></div>
-<h3 class="sect">Explore the system</h3><div class="modules"><button data-go="p-live"><svg class="ic"><use href="#l-radio"/></svg><span><b>Live Data</b><small>Readings and satellite indicators</small></span></button><button data-go="p-wx"><svg class="ic"><use href="#l-cloud-sun"/></svg><span><b>Weather Centre</b><small>Forecasts and rain maps</small></span></button><button data-go="p-pred"><svg class="ic"><use href="#l-brain-circuit"/></svg><span><b>Predictions &amp; Advice</b><small>Risk, probability and actions</small></span></button><button data-go="p-crop"><svg class="ic"><use href="#l-sprout"/></svg><span><b>Crop Advisory</b><small>Which crops can cope</small></span></button><button data-go="p-model"><svg class="ic"><use href="#l-badge-check"/></svg><span><b>AI Model &amp; Validation</b><small>How good are the predictions</small></span></button><button data-go="p-sim"><svg class="ic"><use href="#l-sliders-horizontal"/></svg><span><b>Drought Simulator</b><small>Test drought scenarios</small></span></button><button data-go="p-data"><svg class="ic"><use href="#l-chart-line"/></svg><span><b>Data Analytics</b><small>History and trends</small></span></button><button data-go="p-field"><svg class="ic"><use href="#l-map-pinned"/></svg><span><b>Field Intelligence</b><small>SMS, GPS and field logs</small></span></button><button data-go="p-warn"><svg class="ic"><use href="#l-siren"/></svg><span><b>Early Warning &amp; Preparedness</b><small>Warnings and reports</small></span></button><button data-go="p-how"><svg class="ic"><use href="#l-workflow"/></svg><span><b>How It Works</b><small>From sensor to advice</small></span></button><button data-go="p-impact"><svg class="ic"><use href="#l-globe"/></svg><span><b>Project Impact</b><small>Why it matters</small></span></button></div>
 </section>
 <section class="page" id="p-live">
 <div class="station"><div class="st-head"><b>Our weather station</b><span id="k-time">Waiting for data</span></div><div class="st-grid"><div class="tile"><span class="round"><svg class="ic"><use href="#i-sprout"/></svg></span><small>Soil moisture</small><b id="k-soil">--</b></div><div class="tile"><span class="round"><svg class="ic"><use href="#i-therm"/></svg></span><small>Air temperature</small><b id="k-air">--</b></div><div class="tile"><span class="round"><svg class="ic"><use href="#i-humidity"/></svg></span><small>Humidity</small><b id="k-hum">--</b></div><div class="tile"><span class="round"><svg class="ic"><use href="#i-soiltemp"/></svg></span><small>Soil temperature</small><b id="k-stemp">--</b></div><div class="tile"><span class="round"><svg class="ic"><use href="#i-gauge"/></svg></span><small>Pressure</small><b id="k-pres">--</b></div><div class="tile"><span class="round"><svg class="ic"><use href="#i-sun"/></svg></span><small>Light</small><b id="k-light">--</b></div><div class="tile"><span class="round"><svg class="ic"><use href="#i-humidity"/></svg></span><small>Evaporation</small><b id="k-evap">--</b></div><div class="tile"><span class="round"><svg class="ic"><use id=k-sky href="#i-cloud"/></svg></span><small>Sky, online</small><b id="k-word">--</b></div><div class="tile"><span class="round"><svg class="ic"><use href="#i-fog"/></svg></span><small>Wind, online</small><b id="k-wind">--</b></div><div class="tile"><span class="round"><svg class="ic"><use href="#i-rain"/></svg></span><small>Rain now, online</small><b id="k-rain">--</b></div></div></div><h3 class="sect">Environmental indicators at the farm</h3><div class="grid" id="indicators"><div class="empty">Loading indicators...</div></div><div class="subnav"><button class="active" data-sub="lv-0">Map and charts</button><button data-sub="lv-1">Station sensors</button><button data-sub="lv-2">Data sources</button></div><div class="sub active" id="lv-0"><div class="glass block"><div class="label"><svg class="ic"><use href="#l-map"/></svg>Live geographical weather map <span class="badge b-live">Current</span></div><div id="map-live" class="map"></div><div class="legend"><span><i style="background:#34d399"></i>Normal</span><span><i style="background:#fde047"></i>Watch</span><span><i style="background:#fb923c"></i>Moderate</span><span><i style="background:#f87171"></i>Severe</span><span><i style="background:#b91c1c"></i>Extreme</span></div></div><div class="grid wide" id="livecharts"></div></div><div class="sub" id="lv-1"><div class="glass block"><div class="label"><svg class="ic"><use href="#i-chip"/></svg>Connected sensors</div>
@@ -1650,15 +1656,15 @@ function drawKenya(cv,points,values,color){
 // ===== Regions (live weather for the farm and county towns) =====
 let areas=[],areasInfo=null,areasFailed=false;
 const areaListeners=[];
-function areaOptions(sel){const keep=sel.value;sel.replaceChildren(...areas.map((a,i)=>h('option',{value:i},a.name)));if(keep)sel.value=keep;}
+function areaOptions(sel){const keep=sel.value;sel.replaceChildren(...areas.map((a,i)=>h('option',{value:i},a.name)));if(sel.id==='wc-area'&&G.place)addPlaceOption();if(keep)sel.value=keep;}
 async function loadRegions(){
   try{areasInfo=await api('/api/regions',600000);areas=areasInfo.areas;document.querySelectorAll('select.area').forEach(areaOptions);areaListeners.forEach(f=>f());}
   catch(e){areasFailed=true;document.querySelectorAll('#indicators,#wc-out,#pr-out,#pr-risk,#va-out,#an-out,#s-result').forEach(e=>{if(!areas.length)empty(e,'Area data is unavailable right now. Retrying shortly.');});$('ginfo').replaceChildren(badge('off','Unavailable'),' Live area data cannot be reached right now. The globe shows the Earth without area readings. Retrying shortly.');setTimeout(loadRegions,70000);}
 }
-const chosen=id=>areas[Number($(id).value)||0];
+const chosen=id=>$(id).value==='p'?G.place:areas[Number($(id).value)||0];
 
 // ===== Globe =====
-const G={lon:20,lat:5,zoom:1,target:null,layer:'risk',day:0,sim:null,overlay:null,sat:null,satAt:'',dirty:true,hold:null,pick:null};
+const G={lon:36.96,lat:0,idle:0,zoom:1,target:null,layer:'risk',day:0,sim:null,overlay:null,sat:null,satAt:'',dirty:true,hold:null,pick:null};
 const gimg=new Image(),gc=document.createElement('canvas');const GN=440;gc.width=gc.height=GN;
 const gx=gc.getContext('2d'),gframe=gx.createImageData(GN,GN);let tex=null,TW=0,TH=0;
 gimg.onload=()=>{TW=gimg.naturalWidth;TH=gimg.naturalHeight;const c=h('canvas');c.width=TW;c.height=TH;const g=c.getContext('2d');g.drawImage(gimg,0,0);tex=g.getImageData(0,0,TW,TH).data;G.dirty=true;};
@@ -1710,9 +1716,9 @@ function globeFrame(t){
   const c=$('globe'),w=c.clientWidth,hh=c.clientHeight;if(!w||!tex||t-glast<40)return;glast=t;
   const still=matchMedia('(prefers-reduced-motion: reduce)').matches;
   if(G.target){const f=still?1:.09;let dl=((G.target.lon-G.lon+540)%360)-180;G.lon+=dl*f;G.lat+=(G.target.lat-G.lat)*f;G.zoom+=(G.target.zoom-G.zoom)*f;if(Math.abs(dl)<.02&&Math.abs(G.target.zoom-G.zoom)<.005)G.target=null;G.dirty=true;}
-  else if(!still&&G.hold===null&&G.zoom<1.4&&!G.touched){G.lon+=.12;G.dirty=true;}
+  else if(!still&&G.hold===null&&G.zoom<1.15&&Date.now()>G.idle){const lon=(G.place?G.place.lon:here[0])+Math.sin(t/5200)*40;G.lon+=(((lon-G.lon+540)%360)-180)*.08;G.lat*=.92;G.dirty=true;}
   const k=window.devicePixelRatio||1;if(c.width!==Math.round(w*k)||c.height!==Math.round(hh*k)){c.width=Math.round(w*k);c.height=Math.round(hh*k);G.dirty=true;}
-  const R=(Math.min(w,hh)/2-44)*G.zoom,cx=w/2,cy=hh/2,half=Math.min(1,Math.hypot(w,hh)/2/R),key=half+'|'+Math.floor(Date.now()/60000);
+  const base=Math.min(w,hh-44)/2-56,R=base*G.zoom,cx=w/2,cy=(hh-44)/2,half=Math.min(1,Math.hypot(w,hh+44)/2/R),key=half+'|'+Math.floor(Date.now()/60000);
   if(G.dirty||key!==gpaintKey){paintGlobe(half);G.dirty=false;gpaintKey=key;}
   const x=c.getContext('2d');x.setTransform(k,0,0,k,0,0);x.clearRect(0,0,w,hh);
   gstars.forEach(([a,b,r,o])=>{x.fillStyle=`rgba(255,255,255,${still?.6:.25+.5*Math.abs(Math.sin(t/900+o))})`;x.fillRect(a*w,b*hh,r,r);});
@@ -1722,29 +1728,58 @@ function globeFrame(t){
   const P=(lon,lat)=>{const p=lat*rad,l=(lon-G.lon)*rad,z=s0*Math.sin(p)+c0*Math.cos(p)*Math.cos(l);return{x:cx+R*Math.cos(p)*Math.sin(l),y:cy-R*(c0*Math.sin(p)-s0*Math.cos(p)*Math.cos(l)),z};};
   gview={P,cx,cy,R};
   const line=(ring,col,wd)=>{x.strokeStyle=col;x.lineWidth=wd;x.beginPath();let pen=false;for(const q of ring){const p=P(q[0],q[1]);if(p.z<0){pen=false;continue;}pen?x.lineTo(p.x,p.y):x.moveTo(p.x,p.y);pen=true;}x.stroke();};
-  GEO.af.forEach(r=>line(r,'rgba(255,255,255,.3)',.8));GEO.kenya.forEach(r=>line(r,'#fff',1.8));
+  if(G.zoom>1.6)GEO.af.forEach(r=>line(r,'rgba(255,255,255,.3)',.8));GEO.kenya.forEach(r=>line(r,'#fff',1.8));
   areas.forEach((a,i)=>{const p=P(a.lon,a.lat);if(p.z<0)return;const level=G.sim?levelOf(G.sim[i]):levelOf(indexOf(a.f_soil[Math.min(G.day,a.f_soil.length-1)],a.temp,a.hum));
     const wet=G.sim?G.simRain:(a.rain_now>0.1||(G.layer==='rain'&&a.rain7>15));
     if(wet&&G.zoom>1.8&&i){x.strokeStyle='#bae6fd';x.lineWidth=1.5;for(let n=0;n<3;n++){const q=still?.5:((t/550+n/3+i*.13)%1);x.beginPath();x.moveTo(p.x-6+n*6,p.y-18+q*14);x.lineTo(p.x-8+n*6,p.y-12+q*14);x.stroke();}}
-    if(i===0)return;x.fillStyle=LC[level];x.strokeStyle='#06101f';x.lineWidth=1.5;x.beginPath();x.arc(p.x,p.y,G.zoom>2?4.5:2.5,0,7);x.fill();x.stroke();
+    if(i===0||G.zoom<1.6)return;x.fillStyle=LC[level];x.strokeStyle='#06101f';x.lineWidth=1.5;x.beginPath();x.arc(p.x,p.y,G.zoom>2?4.5:2.5,0,7);x.fill();x.stroke();
     if(G.zoom>5.5||G.pick===i){x.font='700 11px Inter,sans-serif';x.textAlign='center';x.lineWidth=3;x.strokeStyle='#000';x.strokeText(a.name,p.x,p.y-9);x.fillStyle='#fff';x.fillText(a.name,p.x,p.y-9);}});
-  const f=P(here[0],here[1]);
+  const spot=G.place||{lon:here[0],lat:here[1],name:'Our farm'},f=P(spot.lon,spot.lat);
   if(f.z>0){if(!still){const q=(t/1400)%1;x.strokeStyle=`rgba(45,212,191,${1-q})`;x.lineWidth=3;x.beginPath();x.arc(f.x,f.y,7+q*24,0,7);x.stroke();}
     x.fillStyle='#fff';x.strokeStyle='#dc2626';x.lineWidth=4;x.beginPath();x.arc(f.x,f.y,6,0,7);x.fill();x.stroke();
-    x.font='800 13px Inter,sans-serif';x.textAlign='center';x.lineWidth=3.5;x.strokeStyle='#000';x.strokeText('OUR FARM',f.x,f.y+22);x.fillStyle='#fff';x.fillText('OUR FARM',f.x,f.y+22);}
-  if(G.zoom<1.08){const ring=R+24,[hr,mn,sc]=new Date().toLocaleTimeString('en-GB',{timeZone:'Africa/Nairobi',hourCycle:'h23'}).split(':').map(Number);
-    const at=(turn,r)=>[cx+r*Math.sin(turn*2*Math.PI),cy-r*Math.cos(turn*2*Math.PI)];
-    for(let i=0;i<60;i++){x.strokeStyle=i%5?'rgba(255,255,255,.3)':'#fff';x.lineWidth=i%5?1:2;x.beginPath();x.moveTo(...at(i/60,ring-(i%5?4:8)));x.lineTo(...at(i/60,ring));x.stroke();}
-    const hand=(turn,len,col,wd)=>{x.strokeStyle=col;x.lineWidth=wd;x.beginPath();x.moveTo(...at(turn,R+4));x.lineTo(...at(turn,len));x.stroke();};
-    hand((hr%12+mn/60)/12,ring-6,'#fb923c',6);hand(mn/60,ring+2,'#22d3ee',4);
-    x.strokeStyle='#fbbf24';x.lineWidth=3;x.beginPath();x.arc(cx,cy,ring+6,-Math.PI/2,-Math.PI/2+sc/60*2*Math.PI);x.stroke();}
+    x.font='800 13px Inter,sans-serif';x.textAlign='center';x.lineWidth=3.5;x.strokeStyle='#000';x.strokeText(spot.name.toUpperCase(),f.x,f.y+22);x.fillStyle='#fff';x.fillText(spot.name.toUpperCase(),f.x,f.y+22);}
+  if(G.zoom<1.15){streams(x,t,still,P,f,cx,cy,R,w);clockRing(x,cx,cy,R,still);}
+  x.textAlign='center';x.fillStyle='#fff';x.font='800 28px Inter,sans-serif';x.fillText(new Date().toLocaleTimeString('en-GB',{timeZone:'Africa/Nairobi'}),w/2,hh-18);
+  x.font='600 11px Inter,sans-serif';x.fillStyle='#93a9c4';x.fillText('Nairobi time',w/2,hh-4);
 }
-function fly(lon,lat,zoom){G.touched=true;G.target={lon,lat,zoom};}
+// data flowing in: a stream only moves when that source has really answered
+function streams(x,t,still,P,home,cx,cy,R,w){
+  const src=[['Our sensors','#34d399',-.82,-.80,$('pill').classList.contains('on')&&NEAR(G.place||{lat:here[1],lon:here[0]},{lat:here[1],lon:here[0]})],['Open-Meteo','#22d3ee',.82,-.80,areas.length>0],
+             ['NASA satellite','#fb923c',.86,.72,!!satd],['SMS and field','#f472b6',-.86,.72,window.fieldCount>0]];
+  const reach=Math.min(w/2-58,R+62);
+  src.forEach(([name,col,sx,sy,on],i)=>{
+    const from={x:cx+sx*reach,y:cy+sy*(R+22)},mx=(from.x+home.x)/2,my=(from.y+home.y)/2-48;
+    x.globalAlpha=on?1:.38;x.strokeStyle=col;x.lineWidth=2;x.setLineDash([5,6]);x.lineDashOffset=still||!on?0:-t/40;
+    x.beginPath();x.moveTo(from.x,from.y);x.quadraticCurveTo(mx,my,home.x,home.y);x.stroke();x.setLineDash([]);
+    x.fillStyle=col;
+    if(on)for(let n=0;n<3;n++){const q=still?(n+1)/4:(t/2400+i*.23+n/3)%1,u=1-q;x.beginPath();x.arc(u*u*from.x+2*u*q*mx+q*q*home.x,u*u*from.y+2*u*q*my+q*q*home.y,4.5,0,7);x.fill();}
+    x.fillRect(from.x-6,from.y-6,12,12);
+    x.font='800 11px Inter,sans-serif';x.textAlign='center';x.lineWidth=3;x.strokeStyle='#020713';
+    const label=on?name:name+', waiting',ly=from.y+(sy<0?-13:20);x.strokeText(label,from.x,ly);x.fillText(label,from.x,ly);x.globalAlpha=1;
+  });
+}
+function clockRing(x,cx,cy,R,still){
+  const [hh,mm,ss]=new Date().toLocaleTimeString('en-GB',{timeZone:'Africa/Nairobi',hourCycle:'h23'}).split(':').map(Number);
+  const at=(turn,r)=>[cx+r*Math.sin(turn*2*Math.PI),cy-r*Math.cos(turn*2*Math.PI)],ring=R+30;
+  x.lineCap='round';x.strokeStyle='rgba(255,255,255,.18)';x.lineWidth=2;x.beginPath();x.arc(cx,cy,ring,0,7);x.stroke();
+  const frac=still?ss/60:(ss+(Date.now()%1000)/1000)/60;
+  x.strokeStyle='#ffd45c';x.lineWidth=4;x.beginPath();x.arc(cx,cy,ring,-Math.PI/2,-Math.PI/2+frac*2*Math.PI);x.stroke();
+  for(let i=0;i<60;i++){const big=i%5===0;x.strokeStyle=big?'#fff':'rgba(255,255,255,.4)';x.lineWidth=big?2.5:1;x.beginPath();x.moveTo(...at(i/60,ring-(big?9:5)));x.lineTo(...at(i/60,ring-1));x.stroke();}
+  x.fillStyle='#fff';x.textAlign='center';x.textBaseline='middle';x.font='800 14px Inter,sans-serif';
+  [12,3,6,9].forEach(n=>x.fillText(n,...at(n/12,ring+14)));
+  const hand=(turn,from,to,col,wd)=>{x.strokeStyle=col;x.lineWidth=wd;x.shadowColor=col;x.shadowBlur=10;x.beginPath();x.moveTo(...at(turn,from));x.lineTo(...at(turn,to));x.stroke();x.shadowBlur=0;};
+  hand((hh%12+mm/60)/12,R*.62,R+8,'#ff9b3d',7);
+  hand((mm+ss/60)/60,R*.62,ring-3,'#7fe0ff',4);
+  const [sx,sy]=at(frac,ring);x.save();x.translate(sx,sy);x.rotate(frac*2*Math.PI);
+  x.fillStyle='#5cc0ff';x.fillRect(-15,-4,9,8);x.fillRect(6,-4,9,8);x.fillStyle='#ffd45c';x.fillRect(-5,-6,10,12);x.restore();
+  x.textBaseline='alphabetic';
+}
+function fly(lon,lat,zoom){G.idle=zoom<1.15?0:Infinity;G.target={lon,lat,zoom};}
 function gInfoDefault(){
   const box=$('ginfo');if(G.sim)return;
   if(!areas.length)return;
   const counts=LV.map((_,l)=>areas.slice(1).filter(a=>a.level===l).length);
-  box.replaceChildren(h('b',{},SAT[G.layer]?SAT[G.layer][2]:'County towns by drought level now'),SAT[G.layer]?h('div',{class:'note'},G.satAt):h('div',{class:'legend'},...counts.map((n,l)=>{const i=h('i');i.style.background=LC[l];return h('span',{},i,`${LV[l]}: ${n}`);})),h('div',{class:'note'},`Click a place for its conditions. Updated ${areasInfo.updated}. Colours between points are interpolated.`));
+  box.replaceChildren(h('b',{},SAT[G.layer]?SAT[G.layer][2]:'County towns by drought level now'),SAT[G.layer]?h('div',{class:'note'},G.satAt):h('div',{class:'legend'},...counts.map((n,l)=>{const i=h('i');i.style.background=LC[l];return h('span',{},i,`${LV[l]}: ${n}`);})),h('div',{class:'note'},'Press Kenya for county detail.'));
 }
 function showArea(a,i){
   G.pick=i;const box=$('ginfo');
@@ -1762,12 +1797,12 @@ async function clickGlobe(px,py){
   }catch(e){$('ginfo').textContent='Conditions for that point are not available right now.';}
 }
 {const c=$('globe');const pts=new Map();let moved=0,pinch=0;
-  c.onpointerdown=e=>{c.setPointerCapture(e.pointerId);pts.set(e.pointerId,[e.clientX,e.clientY]);G.hold=1;G.target=null;G.touched=true;moved=0;pinch=0;};
+  c.onpointerdown=e=>{c.setPointerCapture(e.pointerId);pts.set(e.pointerId,[e.clientX,e.clientY]);G.hold=1;G.target=null;G.idle=Date.now()+8000;moved=0;pinch=0;};
   c.onpointermove=e=>{const prev=pts.get(e.pointerId);if(!prev)return;pts.set(e.pointerId,[e.clientX,e.clientY]);
     if(pts.size===2){const[a,b]=[...pts.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]);if(pinch)G.zoom=Math.max(.9,Math.min(9,G.zoom*d/pinch));pinch=d;moved=99;}
-    else{const dx=e.clientX-prev[0],dy=e.clientY-prev[1];moved+=Math.abs(dx)+Math.abs(dy);G.lon-=dx*.25/G.zoom;G.lat=Math.max(-80,Math.min(80,G.lat+dy*.25/G.zoom));}G.dirty=true;};
+    else{G.idle=Date.now()+8000;const dx=e.clientX-prev[0],dy=e.clientY-prev[1];moved+=Math.abs(dx)+Math.abs(dy);G.lon-=dx*.25/G.zoom;G.lat=Math.max(-80,Math.min(80,G.lat+dy*.25/G.zoom));}G.dirty=true;};
   c.onpointerup=c.onpointercancel=e=>{pts.delete(e.pointerId);if(!pts.size){G.hold=null;if(moved<6&&e.type==='pointerup'){const r=c.getBoundingClientRect();clickGlobe(e.clientX-r.left,e.clientY-r.top);}}};
-  c.addEventListener('wheel',e=>{if(!e.ctrlKey&&document.activeElement!==c)return;e.preventDefault();G.touched=true;G.target=null;G.zoom=Math.max(.9,Math.min(9,G.zoom*(e.deltaY<0?1.12:.89)));G.dirty=true;},{passive:false});
+  c.addEventListener('wheel',e=>{if(!e.ctrlKey&&document.activeElement!==c)return;e.preventDefault();G.idle=Date.now()+8000;G.target=null;G.zoom=Math.max(.9,Math.min(9,G.zoom*(e.deltaY<0?1.12:.89)));G.dirty=true;},{passive:false});
   c.onclick=()=>c.focus();
 }
 $('gz-in').onclick=()=>fly(G.lon,G.lat,Math.min(9,G.zoom*1.5));$('gz-out').onclick=()=>fly(G.lon,G.lat,Math.max(.9,G.zoom/1.5));
@@ -1776,11 +1811,10 @@ $('glayer').onchange=e=>{G.layer=e.target.value;if(SAT[G.layer])loadSat(G.layer)
 $('gday').onchange=e=>{G.day=Number(e.target.value);globeRefresh();};
 areaListeners.push(()=>{globeRefresh();gInfoDefault();});
 requestAnimationFrame(globeFrame);
-setTimeout(()=>{if(!G.touched)fly(36,1,3.6);},3500);
 
 // ===== Animated demonstration (clearly simulated) =====
 let demoRun=0;
-const journey=[...document.querySelectorAll('.journey div')];
+const journey=[];
 async function demoJourney(){
   if(!areas.length){$('ginfo').textContent='The demonstration needs area data, which has not loaded yet.';return;}
   const run=++demoRun,wait=ms=>new Promise(f=>setTimeout(f,ms));
@@ -2155,7 +2189,7 @@ function paintReports(){
     (history_||[]).filter(r=>r.gps_fix).forEach(r=>dot(m,r.lat,r.lon,'#2dd4bf',popup('GPS point',[r.time_eat]),4));
     list.forEach(r=>dot(m,r.lat,r.lon,SEV[r.severity],popup(r.category+(r.demo?' (demo)':''),[r.text,r.time,r.source])));}
 }
-async function loadReports(){try{const d=await(await fetch('/api/reports',{cache:'no-store'})).json();serverReports=d.reports;reportsOk=true;}catch(e){reportsOk=false;}paintReports();}
+async function loadReports(){try{const d=await(await fetch('/api/reports',{cache:'no-store'})).json();serverReports=d.reports;reportsOk=true;window.fieldCount=d.reports.length;}catch(e){reportsOk=false;}paintReports();}
 ['f-cat','f-sev','f-from','f-place','f-demo'].forEach(i=>$(i).oninput=paintReports);
 $('fr-loc').onclick=()=>{if(!navigator.geolocation){$('fr-msg').textContent='This browser cannot give a location.';return;}navigator.geolocation.getCurrentPosition(p=>{$('fr-lat').value=p.coords.latitude.toFixed(5);$('fr-lon').value=p.coords.longitude.toFixed(5);},()=>$('fr-msg').textContent='Location not shared. Type the coordinates or use the station.');};
 $('fr-station').onclick=()=>{$('fr-lat').value=here[1].toFixed(5);$('fr-lon').value=here[0].toFixed(5);};
@@ -2203,8 +2237,69 @@ FLOW.forEach(([ic,name,text],i)=>{if(i)$('flow').append(h('span'));$('flow').app
 $('flow').querySelector('button').click();
 
 // ===== Start =====
+loadReports();setInterval(loadReports,60000);
 loadRegions();setInterval(loadRegions,900000);
 onOpen['p-home']=()=>{G.dirty=true;};
+
+</script>
+<script>
+// ===== The place being shown on the first page: station GPS, this device, a search, or the farm =====
+const NEAR=(a,b)=>Math.hypot(a.lat-b.lat,a.lon-b.lon)<.3;
+let placeRun=0,placePicked=false;
+const AFRICA='dz ao bj bw bf bi cv cm cf td km cg cd ci dj eg gq er sz et ga gm gh gn gw ke ls lr ly mg mw ml mr mu ma mz na ne ng rw st sn sc sl so za ss sd tz tg tn ug zm zw eh'.split(' ');
+// Kenya's former provinces, by county
+const PROVINCES={Central:'Nyandarua,Nyeri,Kirinyaga,Murang\'a,Muranga,Kiambu',Coast:'Mombasa,Kwale,Kilifi,Tana River,Lamu,Taita-Taveta,Taita Taveta',Eastern:'Marsabit,Isiolo,Meru,Tharaka-Nithi,Tharaka Nithi,Embu,Kitui,Machakos,Makueni',Nairobi:'Nairobi','North Eastern':'Garissa,Wajir,Mandera',Nyanza:'Siaya,Kisumu,Homa Bay,Migori,Kisii,Nyamira','Rift Valley':'Turkana,West Pokot,Samburu,Trans-Nzoia,Trans Nzoia,Uasin Gishu,Elgeyo-Marakwet,Elgeyo Marakwet,Nandi,Baringo,Laikipia,Nakuru,Narok,Kajiado,Kericho,Bomet',Western:'Kakamega,Vihiga,Bungoma,Busia'};
+function placeRows(a){
+  const clean=v=>v&&v.replace(/ County$/,''),first=(...k)=>k.map(n=>a[n]).find(Boolean);
+  const county=clean(first('county','state_district'))||(a.country_code==='ke'?clean(a.state):null);
+  const province=a.country_code==='ke'?Object.keys(PROVINCES).find(n=>PROVINCES[n].split(',').includes(county))||first('region','state'):first('state','province','region');
+  const rows=[['Continent',AFRICA.includes(a.country_code)?'Africa':null],['Country',a.country],['Province',province],['District or county',county],['Town',first('town','city','municipality')],['Village or area',first('village','hamlet','suburb','neighbourhood','quarter')]];
+  return rows.map(([k,v])=>h('div',{},h('small',{},k),h('b',{},v||'Not mapped')));
+}
+async function showPlace(lat,lon,how,known){
+  const run=++placeRun;
+  G.place={lat,lon,name:known||'Locating...'};G.idle=0;G.target=null;G.zoom=1;G.dirty=true;
+  $('pl-how').textContent=how;$('pl-coords').textContent=`${lat.toFixed(4)}, ${lon.toFixed(4)}`;
+  $('pl-name').textContent=known||'Looking up the place...';$('pl-where').replaceChildren();$('pl-now').textContent='Loading weather...';$('pl-days').replaceChildren();$('pl-risk').replaceChildren();
+  fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&accept-language=en&lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}`).then(r=>r.json()).then(j=>{
+    if(run!==placeRun)return;const a=j.address||{},area=a.suburb||a.neighbourhood||a.village||a.town||a.city||a.county,name=known||area||a.state||a.country||'Selected point';
+    $('pl-name').textContent=name;$('pl-where').replaceChildren(...placeRows(a));
+    G.place.name=name;addPlaceOption();
+  }).catch(()=>{if(run===placeRun&&!known){$('pl-name').textContent='Place name unavailable';G.place.name='Served location';}});
+  try{
+    const j=await(await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}&timezone=auto&past_days=30&forecast_days=5&current=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,et0_fao_evapotranspiration`)).json();
+    if(run!==placeRun)return;const c=j.current,d=j.daily,[ic,word]=sky(c.weather_code);
+    let soil=50;for(let i=0;i<=30;i++)soil=waterStep(soil,d.precipitation_sum[i]||0,d.et0_fao_evapotranspiration[i]||0);
+    const now=$('pl-now');now.innerHTML=`<svg class="ic sky"><use href="#i-${ic}"/></svg>`;
+    now.append(h('div',{},h('div',{class:'big'},show(c.temperature_2m,'°C')),h('div',{},word)),h('div',{class:'facts'},h('div',{},`Humidity ${show(c.relative_humidity_2m,' %',0)}`),h('div',{},`Wind ${show(c.wind_speed_10m,' km/h',0)}`),h('div',{},`Rain ${show(c.precipitation,' mm')}`)));
+    $('pl-days').replaceChildren(...d.time.slice(30).map((t,k)=>{const i=30+k,e=h('div');e.innerHTML=`<b></b><svg class="ic sky"><use href="#i-${sky(d.weather_code[i])[0]}"/></svg><span></span>`;e.querySelector('b').textContent=k?dayName(t).split(' ')[0]:'Today';e.querySelector('span').textContent=`${show(d.temperature_2m_max[i],'°',0)} / ${show(d.temperature_2m_min[i],'°',0)}`;return e;}));
+    $('pl-risk').replaceChildren(h('span',{},'Drought level at served location '),lv(levelOf(indexOf(soil,c.temperature_2m,c.relative_humidity_2m))));
+  }catch(e){if(run===placeRun)$('pl-now').textContent='Weather for this place is not available right now.';}
+}
+function addPlaceOption(){
+  const s=$('wc-area');let o=s.querySelector('option[value=p]');
+  if(!o){o=h('option',{value:'p'});s.append(o);}o.textContent='Served location: '+G.place.name;
+}
+async function farmPlace(){
+  let p={lat:here[1],lon:here[0],source:''};try{p=await api('/api/location',30000);}catch(e){}
+  showPlace(p.lat,p.lon,p.source==='GPS'?'Station GPS':'Our farm, default position');
+}
+function deviceLocation(asked){
+  if(!navigator.geolocation){if(asked)$('pl-how').textContent='This browser cannot give a location';return;}
+  navigator.geolocation.getCurrentPosition(p=>{if(asked||!placePicked)showPlace(p.coords.latitude,p.coords.longitude,'This device');},
+    ()=>{if(asked)$('pl-how').textContent='Location not allowed. Search for the town instead.';},{timeout:12000,maximumAge:300000});
+}
+$('pl-me').onclick=()=>{placePicked=true;deviceLocation(true);};
+$('pl-farm').onclick=()=>{placePicked=true;farmPlace();};
+$('pl-form').onsubmit=async e=>{
+  e.preventDefault();const q=$('pl-q').value.trim(),box=$('pl-found');if(q.length<2)return;box.textContent='Searching...';
+  try{const j=await(await fetch('https://geocoding-api.open-meteo.com/v1/search?count=5&language=en&name='+encodeURIComponent(q))).json();
+    box.replaceChildren(...(j.results||[]).map(r=>h('button',{class:'btn',type:'button',onclick:()=>{placePicked=true;box.replaceChildren();showPlace(r.latitude,r.longitude,'Searched place',r.name);}},[r.name,r.admin1,r.country].filter(Boolean).join(', '))));
+    if(!j.results)box.textContent='No place found with that name.';
+  }catch(err){box.textContent='Search is not available right now.';}
+};
+farmPlace().then(()=>deviceLocation(false));
+setInterval(()=>{if(G.place)showPlace(G.place.lat,G.place.lon,$('pl-how').textContent,$('pl-name').textContent);},900000);
 
 </script>
 </body>
