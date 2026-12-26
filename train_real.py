@@ -6,6 +6,7 @@ that the model did not learn from, and saved to metrics.json.
 import json
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -15,6 +16,7 @@ import numpy as np
 from sklearn.ensemble import RandomForestClassifier
 
 BASE = Path(__file__).parent
+STOP_AT = time.time() + 360        # give up downloading after 6 minutes
 URL = "https://power.larc.nasa.gov/api/temporal/daily/point"
 # order matters: it must match the live readings used in main.py
 PARAMS = ["GWETTOP", "TS", "T2M", "RH2M"]   # surface wetness, surface temp, air temp, humidity
@@ -39,14 +41,16 @@ UNSEEN_PLACES = {   # never used for training: shows how it does on a new farm
 def fetch(lat, lon):
     q = {"parameters": ",".join(PARAMS), "community": "AG", "latitude": lat, "longitude": lon,
          "start": "20050101", "end": "20251231", "format": "JSON"}
-    for attempt in range(4):
+    for attempt in range(3):
+        if time.time() > STOP_AT:
+            return None
         try:
-            r = httpx.get(URL, params=q, timeout=90)
+            r = httpx.get(URL, params=q, timeout=45)
             r.raise_for_status()
             return r.json()["properties"]["parameter"]
         except Exception as e:
-            print("  retry:", e)
-            time.sleep(5 * (attempt + 1))
+            print("  retry:", e, flush=True)
+            time.sleep(3 * (attempt + 1))
     return None
 
 
@@ -66,13 +70,15 @@ def table(series):
 
 
 def collect(places):
-    out = {}
-    for name, (lat, lon) in places.items():
-        print("Downloading", name)
+    """Downloads several places at a time and reports each one as it arrives."""
+    def one(item):
+        name, (lat, lon) = item
         series = fetch(lat, lon)
-        if series:
-            out[name] = table(series)
-    return out
+        print(("Downloaded " if series else "Skipped ") + name, flush=True)
+        return name, series
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(one, places.items()))
+    return {name: table(series) for name, series in results if series}
 
 
 def pick(data, years):
@@ -104,6 +110,7 @@ def main():
         print("Not enough data downloaded. No model saved; redeploy to try again.")
         return
     Xtr, ytr, _ = pick(seen, TRAIN_YEARS)
+    print("Training the model", flush=True)
     model = RandomForestClassifier(n_estimators=60, max_depth=12, min_samples_leaf=20,
                                    random_state=42, n_jobs=1).fit(Xtr, ytr)
     metrics = {
