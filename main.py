@@ -1,6 +1,7 @@
-"""AI Drought and Risk Management and Prediction System - server."""
+"""AI-Based Environmental Monitoring and Drought Risk Prediction System - server."""
 import csv
 import io
+import json
 import os
 import time
 from collections import deque
@@ -9,12 +10,12 @@ from pathlib import Path
 from typing import Optional
 
 import httpx
+import joblib
 import numpy as np
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from sklearn.ensemble import RandomForestClassifier
 
 BASE = Path(__file__).parent
 API_KEY = os.getenv("API_KEY", "ADANO-ESP32-KEY-2026")   # set on Render
@@ -24,7 +25,7 @@ FARM_LAT = float(os.getenv("FARM_LAT", "-1.4746"))   # used until the GPS gets a
 FARM_LON = float(os.getenv("FARM_LON", "36.9621"))
 last_fix = None               # latest real GPS position from the ESP32
 
-app = FastAPI(title="AI Drought and Risk Management and Prediction System")
+app = FastAPI(title="AI-Based Environmental Monitoring and Drought Risk Prediction System")
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 
 
@@ -40,37 +41,37 @@ def risk_score(soil, soil_t, air_t, hum, lux):
             + 5 * clip(lux / 80000))
 
 
-def train_model():
-    """Random Forest trained on SIMULATED readings labelled by risk_score().
-    Replace with real field or satellite data when you have it."""
-    r = np.random.default_rng(42)
-    n = 6000
-    X = np.column_stack([r.uniform(0, 100, n), r.uniform(15, 40, n),
-                         r.uniform(15, 42, n), r.uniform(10, 95, n),
-                         r.uniform(0, 100000, n)])
-    y = np.digitize(risk_score(*X.T), [35, 65])   # 0 normal, 1 moderate, 2 severe
-    return RandomForestClassifier(n_estimators=60, min_samples_leaf=3,
-                                  random_state=42).fit(X, y)
+# ---------- 7-day forecast, trained on real NASA POWER records by train_real.py ----------
+def load_model():
+    try:
+        return (joblib.load(BASE / "drought_model.joblib"),
+                json.loads((BASE / "metrics.json").read_text()))
+    except Exception:
+        return None, None
 
 
-model = train_model()
+model, METRICS = load_model()
 
 
-def test_model():
-    """Check the model on simulated readings it did not train on."""
-    r = np.random.default_rng(999)
-    n = 3000
-    X = np.column_stack([r.uniform(0, 100, n), r.uniform(15, 40, n),
-                         r.uniform(15, 42, n), r.uniform(10, 95, n),
-                         r.uniform(0, 100000, n)])
-    y = np.digitize(risk_score(*X.T), [35, 65])
-    return {"accuracy": round(float((model.predict(X) == y).mean()) * 100, 1), "samples": n,
-            "weights": dict(zip(["Soil moisture", "Soil temperature", "Air temperature",
-                                 "Humidity", "Light"],
-                                [round(float(v) * 100, 1) for v in model.feature_importances_]))}
+def forecast7():
+    """Uses the average of the station readings held for the last 24 hours."""
+    if model is None:
+        return {"ready": False, "why": "The forecast model has not been trained yet."}
+    recent = [r for r in list(readings) if time.time() - r["epoch"] < 86400]
+    values = []
+    for key in ("soil_moisture", "soil_temp", "air_temp", "humidity"):
+        seen = [r[key] for r in recent if r.get(key) is not None]
+        if not seen:
+            return {"ready": False, "why": "Waiting for soil and air readings from our station."}
+        values.append(sum(seen) / len(seen))
+    angle = 2 * np.pi * datetime.now(EAT).timetuple().tm_yday / 365.25
+    probs = model.predict_proba(np.array([values + [np.sin(angle), np.cos(angle)]]))[0]
+    chance = [0.0, 0.0, 0.0]
+    for c, p in zip(model.classes_, probs):
+        chance[int(c)] = round(float(p) * 100)
+    return {"ready": True, "code": int(np.argmax(chance)), "chance": chance,
+            "readings": len(recent)}
 
-
-MODEL_TEST = test_model()
 
 ADVICE = {
     0: ("NORMAL CONDITIONS", "Soil water and weather are well balanced.",
@@ -89,13 +90,13 @@ ADVICE = {
 
 
 def explain(values):
-    """Why the model decided: swap each input for a comfortable value and measure the change."""
+    """Why this level: swap each input for a comfortable value and measure the change."""
     comfort = [65, 22, 23, 70, 20000]
     names = ["Soil moisture", "Soil temperature", "Air temperature", "Humidity", "Sunlight"]
     units = ["%", " C", " C", "%", " lux"]
 
     def level(v):
-        return float((model.predict_proba(np.array([v]))[0] * model.classes_).sum()) / 2 * 100
+        return float(risk_score(*v))
 
     now, out = level(values), []
     for i, name in enumerate(names):
@@ -119,13 +120,11 @@ def assess(soil, soil_t, air_t, hum, lux):
                 "advice": "The soil moisture probe is not giving a valid reading.", "reasons": [],
                 "actions": ["Check the probe wiring and power.",
                             "Check the soil by hand before watering."]}
-    X = np.array([[soil, soil_t, air_t, hum, lux]])
-    probs = model.predict_proba(X)[0]
-    code = int(model.classes_[probs.argmax()])
+    code = int(np.digitize(risk_score(soil, soil_t, air_t, hum, lux), [35, 65]))
     status, advice, actions = ADVICE[code]
     mins = 0 if soil >= 45 else 15 if soil >= 30 else 30 if soil >= 20 else 45
     return {"code": code, "status": status,
-            "confidence": round(float(probs.max()) * 100, 1),
+            "confidence": None,
             "risk_score": int(round(float(risk_score(soil, soil_t, air_t, hum, lux)))),
             "irrigation_mins": mins, "advice": advice, "actions": actions,
             "reasons": explain([soil, soil_t, air_t, hum, lux])}
@@ -164,7 +163,7 @@ def home():
 
 @app.get("/api/model")
 def model_info():
-    return MODEL_TEST
+    return {"metrics": METRICS, "forecast": forecast7()}
 
 
 @app.get("/api/ping")
