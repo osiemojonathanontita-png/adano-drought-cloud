@@ -1,4 +1,4 @@
-"""AI Drought and Risk Management System - server."""
+"""AI Drought and Risk Management and Prediction System - server."""
 import csv
 import io
 import os
@@ -24,7 +24,7 @@ FARM_LAT = float(os.getenv("FARM_LAT", "-1.4746"))   # used until the GPS gets a
 FARM_LON = float(os.getenv("FARM_LON", "36.9621"))
 last_fix = None               # latest real GPS position from the ESP32
 
-app = FastAPI(title="AI Drought and Risk Management System")
+app = FastAPI(title="AI Drought and Risk Management and Prediction System")
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 
 
