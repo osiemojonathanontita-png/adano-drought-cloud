@@ -1,4 +1,5 @@
 """AI-Based Environmental Monitoring and Drought Risk Prediction System - server."""
+import contextvars
 import csv
 import io
 import json
@@ -23,7 +24,6 @@ EAT = timezone(timedelta(hours=3))
 OFFLINE_AFTER_S = 60          # no packet for this long = station offline
 FARM_LAT = float(os.getenv("FARM_LAT", "-1.4746"))   # used until the GPS gets a fix
 FARM_LON = float(os.getenv("FARM_LON", "36.9621"))
-last_fix = None               # latest real GPS position from the ESP32
 
 app = FastAPI(title="AI-Based Environmental Monitoring and Drought Risk Prediction System")
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
@@ -57,7 +57,7 @@ def forecast7():
     """Uses the average of the station readings held for the last 24 hours."""
     if model is None:
         return {"ready": False, "why": "The forecast model has not been trained yet."}
-    recent = [r for r in list(readings) if time.time() - r["epoch"] < 86400]
+    recent = [r for r in list(rd()) if time.time() - r["epoch"] < 86400]
     values = []
     for key in ("soil_moisture", "soil_temp", "air_temp", "humidity"):
         seen = [r[key] for r in recent if r.get(key) is not None]
@@ -70,6 +70,7 @@ def forecast7():
     for c, p in zip(model.classes_, probs):
         chance[int(c)] = round(float(p) * 100)
     return {"ready": True, "code": int(np.argmax(chance)), "chance": chance,
+            "outside": not (-5 <= position()[0] <= 5.5 and 33.5 <= position()[1] <= 42),
             "readings": len(recent)}
 
 
@@ -131,7 +132,54 @@ def assess(soil, soil_t, air_t, hum, lux):
 
 
 # ---------- State (held in memory: cleared when Render restarts) ----------
-readings = deque(maxlen=1000)
+# ---------- Stations: each ESP32 keeps its own readings and its own GPS position ----------
+DEVICES = os.getenv("DEVICES", "ADANO-FARM-01:Main system,ADANO-FIELD-02:Field farm 2")
+
+
+def new_station(name):
+    return {"name": name, "readings": deque(maxlen=1000), "fix": None}
+
+
+stations = {}
+for item in DEVICES.split(","):
+    device, _, label = item.strip().partition(":")
+    if device:
+        stations[device] = new_station(label or device)
+if not stations:
+    stations["ADANO-FARM-01"] = new_station("Main system")
+
+# which station this request is about, and the viewer's position if it was sent
+asked = contextvars.ContextVar("asked", default=(None, None))
+
+
+def is_online(st):
+    return bool(st["readings"]) and time.time() - st["readings"][-1]["epoch"] < OFFLINE_AFTER_S
+
+
+def current_id():
+    """The station asked for; otherwise the first one online, in the order declared."""
+    want = asked.get()[0]
+    if want in stations:
+        return want
+    return next((k for k, st in list(stations.items()) if is_online(st)), next(iter(stations)))
+
+
+def rd():
+    return stations[current_id()]["readings"]
+
+
+@app.middleware("http")
+async def which_station(request, call_next):
+    q, viewer = request.query_params, None
+    try:
+        lat, lon = float(q["vlat"]), float(q["vlon"])
+        if -90 <= lat <= 90 and -180 <= lon <= 180:
+            viewer = (lat, lon)
+    except (KeyError, ValueError):
+        pass
+    asked.set((q.get("device"), viewer))
+    return await call_next(request)
+
 stats = {"sms_alerts": 0}
 
 
@@ -178,13 +226,17 @@ def telemetry(p: Packet, x_api_key: str = Header(None)):
     ai = assess(p.soil_moisture, p.soil_temp, p.air_temp, p.humidity, p.light_lux)
     if p.sms_sent:
         stats["sms_alerts"] += 1
-    global last_fix
+    if p.device_id not in stations:
+        if len(stations) >= 20:
+            raise HTTPException(400, "Too many stations")
+        stations[p.device_id] = new_station(p.device_id)
+    st = stations[p.device_id]
     if p.gps_fix:
-        last_fix = (p.lat, p.lon)
+        st["fix"] = (p.lat, p.lon)
     else:
-        p.lat, p.lon = last_fix or (FARM_LAT, FARM_LON)
+        p.lat, p.lon = st["fix"] or (FARM_LAT, FARM_LON)
     now = datetime.now(EAT)
-    readings.append({**p.model_dump(exclude={"sms_sent"}), **ai,
+    st["readings"].append({**p.model_dump(exclude={"sms_sent"}), **ai,
                      "epoch": now.timestamp(),
                      "time_eat": now.strftime("%Y-%m-%d %H:%M:%S")})
     return {"drought_code": ai["code"], "status": ai["status"]}   # advice only, no pump
@@ -198,8 +250,8 @@ def simulate(s: Sensors):
 
 @app.get("/api/dashboard")
 def dashboard():
-    age = time.time() - readings[-1]["epoch"] if readings else None
-    return {"readings": list(readings)[-120:], "sms_alerts": stats["sms_alerts"],
+    age = time.time() - rd()[-1]["epoch"] if rd() else None
+    return {"readings": list(rd())[-120:], "sms_alerts": stats["sms_alerts"],
             "age_s": None if age is None else int(age),
             "online": age is not None and age < OFFLINE_AFTER_S}
 
@@ -210,16 +262,19 @@ _geo = {"tried": 0.0}
 
 
 def position():
-    lat, lon = last_fix or (FARM_LAT, FARM_LON)
-    return lat, lon, "GPS" if last_fix else "DEFAULT"
+    """Station GPS comes first. The viewer's position counts only when every station is offline."""
+    st, viewer = stations[current_id()], asked.get()[1]
+    if viewer and not any(is_online(x) for x in list(stations.values())):
+        return (*viewer, "VIEWER")
+    if st["fix"]:
+        return (*st["fix"], "GPS" if is_online(st) else "LAST")
+    return FARM_LAT, FARM_LON, "NONE"
 
 
-@app.get("/api/location")
-def location():
-    """Country, region and area for the system's coordinates (OpenStreetMap)."""
-    lat, lon, source = position()
+def place_name(lat, lon):
+    """Country, region and area for a point (OpenStreetMap), at most one look-up per second."""
     key = (round(lat, 3), round(lon, 3))
-    if key not in _places and time.time() - _geo["tried"] > 30:
+    if key not in _places and time.time() - _geo["tried"] > 1.1:
         _geo["tried"] = time.time()
         try:
             r = httpx.get("https://nominatim.openstreetmap.org/reverse", timeout=10,
@@ -237,8 +292,31 @@ def location():
                     first("town", "city", "municipality", "state_district")) if v)) or None}
         except (httpx.HTTPError, KeyError, ValueError):
             pass
-    place = _places.get(key, {"country": None, "region": None, "area": None})
-    return {**place, "lat": lat, "lon": lon, "source": source}
+    return _places.get(key, {"country": None, "region": None, "area": None})
+
+
+@app.get("/api/location")
+def location():
+    lat, lon, source = position()
+    return {**place_name(lat, lon), "lat": lat, "lon": lon, "source": source}
+
+
+@app.get("/api/devices")
+def devices():
+    """Every station, whether it is online and where its own GPS puts it."""
+    out = []
+    for key, st in list(stations.items()):
+        last = st["readings"][-1] if st["readings"] else None
+        place = None
+        if st["fix"]:
+            p = place_name(*st["fix"])
+            place = ", ".join(dict.fromkeys(v for v in (p["area"], p["region"], p["country"]) if v)) or None
+        out.append({"id": key, "name": st["name"], "online": is_online(st),
+                    "age_s": int(time.time() - last["epoch"]) if last else None,
+                    "fix": st["fix"], "place": place})
+    lat, lon, source = position()
+    return {"devices": out, "selected": current_id(), "any_online": any(d["online"] for d in out),
+            "position": {"lat": lat, "lon": lon, "source": source}}
 
 
 @app.get("/api/photos")
@@ -264,7 +342,7 @@ def weather_online():
         try:
             r = httpx.get("https://api.open-meteo.com/v1/forecast", timeout=10, params={
                 "latitude": lat, "longitude": lon, "daily": DAILY,
-                "timezone": "Africa/Nairobi", "forecast_days": 7})
+                "timezone": "auto", "forecast_days": 7})
             r.raise_for_status()
             d = r.json()["daily"]
             days = [{"date": d["time"][i], "code": d["weather_code"][i],
@@ -299,7 +377,7 @@ def long_weather(lat, lon):
     if time.time() - _long["at"] > 3600:
         try:
             r = httpx.get("https://api.open-meteo.com/v1/forecast", timeout=10, params={
-                "latitude": lat, "longitude": lon, "timezone": "Africa/Nairobi",
+                "latitude": lat, "longitude": lon, "timezone": "auto",
                 "daily": "precipitation_sum,et0_fao_evapotranspiration",
                 "past_days": 30, "forecast_days": 16})
             r.raise_for_status()
@@ -357,7 +435,7 @@ def outlook_from(days, today, sensor_soil):
 @app.get("/api/drought")
 def drought():
     lat, lon, source = position()
-    last = readings[-1] if readings else None
+    last = rd()[-1] if rd() else None
     soil = last["soil_moisture"] if last and time.time() - last["epoch"] < 6 * 3600 else None
     today = datetime.now(EAT).strftime("%Y-%m-%d")
     days, nasa_days, _ = with_nasa_rain(long_weather(lat, lon), lat, lon, today)
@@ -387,7 +465,7 @@ def compare_sources():
     """The same model and water balance, fed by three different data sources."""
     lat, lon, _ = position()
     today = datetime.now(EAT).strftime("%Y-%m-%d")
-    last = readings[-1] if readings else None
+    last = rd()[-1] if rd() else None
     fresh = bool(last) and time.time() - last["epoch"] < 6 * 3600
     try:
         plain = long_weather(lat, lon)
@@ -485,7 +563,7 @@ def satellite():
         sat.update(model_rain=round(sum(hit), 1), model_days=len(hit))
     except HTTPException:
         sat.update(model_rain=None, model_days=0)
-    last = readings[-1] if readings else None
+    last = rd()[-1] if rd() else None
     sat["ours"] = None if not last else {
         k: last[k] for k in ("soil_moisture", "air_temp", "humidity", "time_eat")}
     return sat
@@ -495,7 +573,7 @@ def satellite():
 def forecast():
     """Online weather plus a rough soil moisture and drought risk estimate per day."""
     days = [dict(x) for x in weather_online()]
-    last = readings[-1] if readings else None
+    last = rd()[-1] if rd() else None
     fresh = last and time.time() - last["epoch"] < 6 * 3600
     soil = last["soil_moisture"] if fresh else None
     for i, x in enumerate(days):
@@ -529,7 +607,7 @@ def weather_now():
     if time.time() - _now["at"] > 900:          # refresh every 15 minutes
         try:
             r = httpx.get("https://api.open-meteo.com/v1/forecast", timeout=10, params={
-                "latitude": lat, "longitude": lon, "timezone": "Africa/Nairobi",
+                "latitude": lat, "longitude": lon, "timezone": "auto",
                 "current": "temperature_2m,apparent_temperature,relative_humidity_2m,"
                            "precipitation,weather_code,wind_speed_10m,surface_pressure",
                 "hourly": "temperature_2m,precipitation_probability,weather_code",
@@ -567,7 +645,7 @@ def export_csv():
     out = io.StringIO()
     w = csv.DictWriter(out, fieldnames=cols, extrasaction="ignore")
     w.writeheader()
-    for row in list(readings):
+    for row in list(rd()):
         safe = dict(row)
         if safe["device_id"].startswith(("=", "+", "-", "@")):
             safe["device_id"] = "'" + safe["device_id"]
@@ -674,7 +752,7 @@ def make_regions(points):
         "latitude": ",".join(str(p[1]) for p in points),
         "longitude": ",".join(str(p[2]) for p in points),
         "daily": "precipitation_sum,et0_fao_evapotranspiration", "current": NOW_VARS,
-        "past_days": 30, "forecast_days": 16, "timezone": "Africa/Nairobi"}, timeout=40)
+        "past_days": 30, "forecast_days": 16, "timezone": "auto"}, timeout=40)
     j = j if isinstance(j, list) else [j]
     today, out = today_str(), []
     for (name, lat, lon), x in zip(points, j):
@@ -732,7 +810,7 @@ def archive(lat, lon, start, end, soil=False):
     """Daily rain, temperature and evaporation from the ERA5 based archive."""
     def make():
         p = {"latitude": lat, "longitude": lon, "start_date": start, "end_date": end,
-             "timezone": "Africa/Nairobi",
+             "timezone": "auto",
              "daily": "precipitation_sum,temperature_2m_max,temperature_2m_min,et0_fao_evapotranspiration"}
         if soil:
             p["hourly"] = "soil_moisture_0_to_7cm"
@@ -783,7 +861,7 @@ def ensemble(lat, lon):
             try:
                 d = get_json("https://ensemble-api.open-meteo.com/v1/ensemble", {
                     "latitude": lat, "longitude": lon, "models": model_name, "forecast_days": 16,
-                    "daily": "precipitation_sum,et0_fao_evapotranspiration", "timezone": "Africa/Nairobi"}, 40)["daily"]
+                    "daily": "precipitation_sum,et0_fao_evapotranspiration", "timezone": "auto"}, 40)["daily"]
             except (httpx.HTTPError, KeyError, ValueError):
                 continue
             members = []
@@ -803,7 +881,7 @@ def area_outlook(lat: float = Query(..., ge=-90, le=90), lon: float = Query(...,
     lat, lon = round(lat, 2), round(lon, 2)
     today, out = today_str(), {"lat": lat, "lon": lon, "short": None, "long": None, "deficit": None}
     flat, flon, _ = position()
-    last = readings[-1] if readings else None
+    last = rd()[-1] if rd() else None
     ours = (abs(flat - lat) < .05 and abs(flon - lon) < .05 and last and last["soil_moisture"] is not None
             and time.time() - last["epoch"] < 6 * 3600)
     try:
@@ -880,14 +958,14 @@ def archive_recent(lat, lon):
     """Daily rain for the last 92 days from the forecast service."""
     def make():
         d = get_json(FORECAST_URL, {"latitude": lat, "longitude": lon, "past_days": 92, "forecast_days": 1,
-                                    "daily": "precipitation_sum", "timezone": "Africa/Nairobi"})["daily"]
+                                    "daily": "precipitation_sum", "timezone": "auto"})["daily"]
         return [num(v) for v in d["precipitation_sum"][:-1]]
     return cached(("recent", lat, lon), 6 * 3600, make)
 
 
 def long_weather_at(lat, lon):
     def make():
-        d = get_json(FORECAST_URL, {"latitude": lat, "longitude": lon, "timezone": "Africa/Nairobi",
+        d = get_json(FORECAST_URL, {"latitude": lat, "longitude": lon, "timezone": "auto",
                                     "daily": "precipitation_sum,et0_fao_evapotranspiration",
                                     "past_days": 30, "forecast_days": 16})["daily"]
         return [{"date": t, "rain": num(d["precipitation_sum"][i]), "et0": num(d["et0_fao_evapotranspiration"][i])}
@@ -977,7 +1055,7 @@ def validation(lat: float = Query(..., ge=-90, le=90), lon: float = Query(..., g
             names = [f"{v}_previous_day{n}" for v in ("temperature_2m", "precipitation") for n in (1, 3, 5)]
             return get_json("https://previous-runs-api.open-meteo.com/v1/forecast", {
                 "latitude": lat, "longitude": lon, "hourly": ",".join(names), "past_days": 92,
-                "forecast_days": 1, "timezone": "Africa/Nairobi"}, 45)["hourly"]
+                "forecast_days": 1, "timezone": "auto"}, 45)["hourly"]
         h = cached(("prev", lat, lon), 12 * 3600, make)
         dates = [h["time"][i][:10] for i in range(0, len(h["time"]), 24)]
 
@@ -1048,12 +1126,12 @@ def validation(lat: float = Query(..., ge=-90, le=90), lon: float = Query(..., g
         pass
     try:        # our own station against the weather model for the same hours
         flat, flon, _ = position()
-        rows = list(readings)
+        rows = list(rd())
         if rows and abs(flat - lat) < .05 and abs(flon - lon) < .05:
             def make():
                 return get_json(FORECAST_URL, {"latitude": lat, "longitude": lon, "past_days": 2, "forecast_days": 1,
                                                "hourly": "temperature_2m,relative_humidity_2m,soil_moisture_0_to_7cm",
-                                               "timezone": "Africa/Nairobi"})["hourly"]
+                                               "timezone": "auto"})["hourly"]
             h = cached(("ground", lat, lon), 3600, make)
             at = {t: i for i, t in enumerate(h["time"])}
             hours = {}
@@ -1164,7 +1242,7 @@ def warning_list():
     """Current level for the farm and each county, with a record of changes."""
     data = regions()
     areas = data["areas"]
-    last = readings[-1] if readings else None
+    last = rd()[-1] if rd() else None
     now = []
     for a in areas:
         level, basis = a["level"], "weather data"
@@ -1172,9 +1250,9 @@ def warning_list():
             level, basis = level_of(last["risk_score"]), "farm sensor"
         ahead = level_of(index_of(a["f_soil"][min(7, len(a["f_soil"]) - 1)], num(a["temp"], 25), num(a["hum"], 55)))
         now.append({"name": a["name"], "lat": a["lat"], "lon": a["lon"], "level": level, "in7": ahead, "basis": basis})
-        before = _warned.get(a["name"])
+        before = _warned.get((current_id(), a["name"]))
         if level != before and (before is not None or (a["name"] == "Our farm" and level >= 2)):
             warnings_log.append({"time": stamp(), "name": a["name"], "from": before, "to": level, "basis": basis})
-        _warned[a["name"]] = level
+        _warned[(current_id(), a["name"])] = level
     del warnings_log[:-200]
     return {"now": now, "history": warnings_log[::-1], "updated": data["updated"], "levels": LEVELS}
