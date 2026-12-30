@@ -16,7 +16,7 @@ import numpy as np
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 BASE = Path(__file__).parent
 API_KEY = os.getenv("API_KEY", "ADANO-ESP32-KEY-2026")   # set on Render
@@ -133,7 +133,7 @@ def assess(soil, soil_t, air_t, hum, lux):
 
 # ---------- State (held in memory: cleared when Render restarts) ----------
 # ---------- Stations: each ESP32 keeps its own readings and its own GPS position ----------
-DEVICES = os.getenv("DEVICES", "ADANO-FARM-01:Main system,ADANO-FIELD-02:Field farm 2")
+DEVICES = os.getenv("DEVICES", "ADANO-FARM-01:Our system")
 
 
 def new_station(name):
@@ -183,6 +183,10 @@ async def which_station(request, call_next):
 stats = {"sms_alerts": 0}
 
 
+LIMITS = {"soil_moisture": (0, 100), "soil_temp": (-20, 80), "air_temp": (-20, 80),
+          "humidity": (0, 100), "pressure": (300, 1100), "light_lux": (0, 200000)}
+
+
 class Sensors(BaseModel):
     soil_moisture: Optional[float] = Field(None, ge=0, le=100)
     soil_temp: Optional[float] = Field(None, ge=-20, le=80)
@@ -198,6 +202,26 @@ class Packet(Sensors):
     lon: float = Field(FARM_LON, ge=-180, le=180)
     gps_fix: bool = False
     sms_sent: bool = False
+    soil_raw: Optional[int] = None
+    gps_module: Optional[bool] = None
+    gsm_ok: Optional[bool] = None
+    wifi_signal: Optional[int] = None
+    rejected: list = []
+
+    @model_validator(mode="before")
+    @classmethod
+    def drop_impossible(cls, data):
+        """A broken sensor must not lose the whole packet: blank its value and remember it."""
+        if not isinstance(data, dict):
+            return data
+        data, bad = dict(data), []
+        for key, (low, high) in LIMITS.items():
+            v = data.get(key)
+            if isinstance(v, (int, float)) and not low <= v <= high:
+                data[key] = None
+                bad.append(key)
+        data["rejected"] = bad
+        return data
 
 
 # changes whenever the dashboard or server code changes, so open browsers can reload
@@ -248,12 +272,73 @@ def simulate(s: Sensors):
     return assess(s.soil_moisture, s.soil_temp, s.air_temp, s.humidity, s.light_lux)
 
 
+# key, reading name, unit, sensor, what to do if it gives nothing
+CHECKS = [
+    ("soil_moisture", "Soil moisture", "%", "Soil moisture probe", "check the probe wiring"),
+    ("soil_temp", "Soil temperature", "\u00b0C", "DS18B20", "check its wiring and 4.7k resistor"),
+    ("air_temp", "Air temperature", "\u00b0C", "DHT11", "check the DHT11 wiring"),
+    ("humidity", "Humidity", "%", "DHT11", "check the DHT11 wiring"),
+    ("pressure", "Air pressure", "hPa", "BMP280", "check the BMP280 I2C wiring"),
+    ("light_lux", "Light", "lux", "BH1750", "check the BH1750 I2C wiring"),
+]
+
+
+def station_health(rows):
+    """Every reading from the latest packet, each marked ok, check, waiting or fault."""
+    if not rows:
+        return []
+    r, out = rows[-1], []
+
+    def add(name, value, unit, sensor, state="ok", note="Working"):
+        out.append({"name": name, "value": value, "unit": unit, "sensor": sensor,
+                    "state": state, "note": note})
+
+    hour = datetime.fromtimestamp(r["epoch"], EAT).hour
+    for key, name, unit, sensor, fix in CHECKS:
+        v, state, note = r.get(key), "ok", "Working"
+        if key in r.get("rejected", []):
+            state, note = "fault", "Sensor fault: impossible value, " + fix
+        elif v is None:
+            state, note = "fault", "Sensor fault: no signal, " + fix
+        elif key == "soil_moisture" and v in (0, 100):
+            state, note = "check", ("Reads 0%: is the probe in the soil and connected?" if v == 0
+                                    else "Reads 100%: is the probe in water or shorted?")
+        elif key == "soil_moisture" and len(rows) > 1 and rows[-2].get(key) is not None \
+                and abs(v - rows[-2][key]) > 30:
+            state, note = "check", "Sudden jump: check the probe connection, unless just watered"
+        elif key == "light_lux" and v == 0 and 8 <= hour <= 17:
+            state, note = "check", "Dark in daytime: is the light sensor covered?"
+        add(name, v, unit, sensor, state, note)
+    if r.get("soil_raw") is not None:
+        add("Soil probe raw signal", r["soil_raw"], "", "Soil moisture probe",
+            "ok" if 300 < r["soil_raw"] < 4000 else "fault",
+            "Working" if 300 < r["soil_raw"] < 4000 else "Sensor fault: signal out of range")
+    if r.get("gps_fix"):
+        add("GPS position", f'{r["lat"]:.5f}, {r["lon"]:.5f}', "", "GPS module")
+    elif r.get("gps_module") is False:
+        add("GPS position", None, "", "GPS module", "fault", "Sensor fault: no data, check GPS wiring")
+    else:
+        add("GPS position", None, "", "GPS module", "wait", "Waiting for satellites: move to open sky")
+    if r.get("gsm_ok") is not None:
+        add("GSM for SMS", "Ready" if r["gsm_ok"] else None, "", "SIM800C",
+            "ok" if r["gsm_ok"] else "fault",
+            "Working" if r["gsm_ok"] else "Fault: not answering, check power and wiring")
+    if r.get("wifi_signal") is not None:
+        weak = r["wifi_signal"] < -80
+        add("Wi-Fi signal", r["wifi_signal"], "dBm", "ESP32", "check" if weak else "ok",
+            "Weak signal: move closer to the router" if weak else "Working")
+    if r.get("risk_score") is not None:
+        add("Drought risk score", r["risk_score"], "of 100", "Calculated by the system")
+    return out
+
+
 @app.get("/api/dashboard")
 def dashboard():
     age = time.time() - rd()[-1]["epoch"] if rd() else None
     return {"readings": list(rd())[-120:], "sms_alerts": stats["sms_alerts"],
             "age_s": None if age is None else int(age),
-            "online": age is not None and age < OFFLINE_AFTER_S}
+            "online": age is not None and age < OFFLINE_AFTER_S,
+            "health": station_health(list(rd()))}
 
 
 _forecast = {"at": 0.0, "data": None, "place": None}
@@ -641,7 +726,8 @@ def weather_now():
 @app.get("/api/export.csv")
 def export_csv():
     cols = ["time_eat", "device_id", "soil_moisture", "soil_temp", "air_temp", "humidity",
-            "pressure", "light_lux", "risk_score", "status", "lat", "lon", "gps_fix"]
+            "pressure", "light_lux", "risk_score", "status", "lat", "lon", "gps_fix",
+            "soil_raw", "gsm_ok", "wifi_signal"]
     out = io.StringIO()
     w = csv.DictWriter(out, fieldnames=cols, extrasaction="ignore")
     w.writeheader()
