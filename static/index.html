@@ -829,6 +829,7 @@ footer{text-align:center;color:var(--muted);font-size:12px;padding:22px;border-t
 .st-btn b,.st-btn span,.st-btn small{display:block}.st-btn span{color:#ffb04d;font-size:13px}.st-btn.live span{color:#34d399}.st-btn small{color:#93a9c4}
 .st-btn.on{border-color:#2dd4bf;box-shadow:0 0 0 2px #2dd4bf inset}.st-note{margin:8px 2px 0;color:#ffd76a}
 #stations{padding:14px 22px 0;margin:0}
+#allread .health.ok{color:#34d399}#allread .health.check{color:#ffd76a}#allread .health.wait{color:#93a9c4}#allread .health.fault{color:#ff6b6b;font-weight:700}#allread p.health{font-size:18px;font-weight:700}
 </style>
 </head>
 <body>
@@ -2308,13 +2309,13 @@ function reload(){keepPage();location.reload();}
 function drawStations(d){
   const live=d.devices.filter(x=>x.online),chosen=d.devices.find(x=>x.id===d.selected);
   let note='';
-  if(!d.any_online)note=d.position.source==='VIEWER'?'No station is online. The place shown is that of the computer viewing this page, until a station connects.':'No station is online.';
+  if(!d.any_online)note=d.position.source==='VIEWER'?'System not online. The place shown is that of the computer viewing this page, until our system connects.':'System not online.';
   else if(!chosen.online)note=`${chosen.name} is not online. Online now: ${live.map(x=>x.name).join(', ')}.`;
-  else if(!chosen.fix)note=`${chosen.name} is online and waiting for its GPS to find the location.`;
-  bar.replaceChildren(h('div',{class:'st-row'},...d.devices.map(x=>h('button',{type:'button',class:'st-btn'+(x.id===d.selected?' on':'')+(x.online?' live':''),onclick:()=>choose(x.id)},
+  else if(!chosen.fix)note='System online, waiting for its GPS to find the location.';
+  bar.replaceChildren(...(d.devices.length<2?[]:[h('div',{class:'st-row'},...d.devices.map(x=>h('button',{type:'button',class:'st-btn'+(x.id===d.selected?' on':'')+(x.online?' live':''),onclick:()=>choose(x.id)},
     h('b',{},x.name),
     h('span',{},x.online?'System online':x.age_s==null?'System not online':`System not online, last seen ${ago(x.age_s)}`),
-    h('small',{},x.fix?(x.place||`${x.fix[0].toFixed(4)}, ${x.fix[1].toFixed(4)}`):'Location not yet received from its GPS')))),
+    h('small',{},x.fix?(x.place||`${x.fix[0].toFixed(4)}, ${x.fix[1].toFixed(4)}`):'Location not yet received from its GPS'))))]),
     ...(note?[h('p',{class:'st-note'},note)]:[]));
   document.querySelectorAll('a[href^="/api/export.csv"]').forEach(a=>a.href=stationUrl('/api/export.csv'));
 }
@@ -2337,6 +2338,31 @@ async function pollStations(){
 }
 {const p=SS.get('page');if(p&&$(p))openPage(p);SS.del('page');}
 pollStations();setInterval(pollStations,8000);
+
+</script>
+<script>
+// ===== Live Data: every reading from our system, with sensor faults named =====
+{
+  const box=h('div',{class:'glass block',id:'allread'});
+  const page=$('p-live');page.insertBefore(box,page.firstChild);
+  const draw=d=>{
+    const head=h('div',{class:'label'},icon('activity'),'All readings from our system');
+    if(!d.health.length){box.replaceChildren(head,h('p',{},'System not online. No readings received yet.'));return;}
+    const last=d.readings[d.readings.length-1],faults=d.health.filter(x=>x.state==='fault'),checks=d.health.filter(x=>x.state==='check');
+    const names=a=>[...new Set(a.map(x=>x.sensor))].join(', ');
+    let state,cls;
+    if(!d.online){state=`System not online. These are the last readings, taken ${last.time_eat}.`;cls='wait';}
+    else if(faults.length){state=`SENSOR FAULT: ${names(faults)}`;cls='fault';}
+    else if(checks.length){state=`Please check: ${names(checks)}`;cls='check';}
+    else{state=`All sensors working. Updated ${last.time_eat.slice(11)} EAT.`;cls='ok';}
+    const value=x=>x.value==null?'--':`${x.value}${x.unit?' '+x.unit:''}`;
+    box.replaceChildren(head,h('p',{class:'health '+cls,role:'status'},state),
+      h('div',{class:'scroll'},table(['Reading','Value','Sensor','Condition'],d.health.map(x=>[x.name,value(x),x.sensor,
+        h('span',{class:'health '+(d.online?x.state:'wait')},d.online?x.note:'Last reading')]))));
+  };
+  const poll=()=>fetch('/api/dashboard',{cache:'no-store'}).then(r=>r.json()).then(draw).catch(()=>{});
+  poll();setInterval(poll,5000);
+}
 
 </script>
 </body>
