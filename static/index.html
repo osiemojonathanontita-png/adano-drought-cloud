@@ -830,6 +830,9 @@ footer{text-align:center;color:var(--muted);font-size:12px;padding:22px;border-t
 .st-btn.on{border-color:#2dd4bf;box-shadow:0 0 0 2px #2dd4bf inset}.st-note{margin:8px 2px 0;color:#ffd76a}
 #stations{padding:14px 22px 0;margin:0}
 #allread .health.ok{color:#34d399}#allread .health.check{color:#ffd76a}#allread .health.wait{color:#93a9c4}#allread .health.fault{color:#ff6b6b;font-weight:700}#allread p.health{font-size:18px;font-weight:700}
+.field-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px;margin-bottom:16px}.field-grid>.empty{grid-column:1/-1}
+.fc svg{width:100%;height:auto;display:block;touch-action:pan-y}.fc-line{fill:none;stroke:var(--teal);stroke-width:2;stroke-linejoin:round}.fc-dot{fill:var(--teal);stroke:var(--panel);stroke-width:2}
+.fc-grid{stroke:var(--line);stroke-width:1}.fc-now{font-size:24px;font-weight:700}.fc-now.bad{color:var(--red);font-size:18px}
 </style>
 </head>
 <body>
@@ -2360,8 +2363,53 @@ pollStations();setInterval(pollStations,8000);
       h('div',{class:'scroll'},table(['Reading','Value','Sensor','Condition'],d.health.map(x=>[x.name,value(x),x.sensor,
         h('span',{class:'health '+(d.online?x.state:'wait')},d.online?x.note:'Last reading')]))));
   };
-  const poll=()=>fetch('/api/dashboard',{cache:'no-store'}).then(r=>r.json()).then(draw).catch(()=>{});
-  poll();setInterval(poll,5000);
+  const poll=()=>fetch('/api/dashboard',{cache:'no-store'}).then(r=>r.json()).then(d=>{draw(d);if(window.drawFieldCharts)drawFieldCharts(d);}).catch(()=>{}).finally(()=>setTimeout(poll,2000));
+  setTimeout(poll,0);
+}
+
+</script>
+<script>
+// ===== One chart for every reading collected in the field =====
+{
+  const FIELD=[['soil_moisture','Soil moisture','%',1],['soil_temp','Soil temperature','\u00b0C',1],['air_temp','Air temperature','\u00b0C',1],
+    ['humidity','Humidity','%',0],['pressure','Air pressure','hPa',1],['light_lux','Light','lux',0],['soil_raw','Soil probe raw signal','',0],['risk_score','Drought risk score','of 100',0]];
+  const grid=h('div',{class:'field-grid'});
+  const wrap=h('section',{id:'fieldcharts'},h('h3',{class:'sect'},'Field readings over time'),grid);
+  $('allread').after(wrap);
+  const NS='http://www.w3.org/2000/svg';
+  const svg=(tag,a)=>{const e=document.createElementNS(NS,tag);for(const k in a)e.setAttribute(k,a[k]);return e;};
+  const W=300,H=110;
+  function card([key,title,unit,dp],rows){
+    const vals=rows.map(r=>r[key]??null),seen=vals.filter(v=>v!=null),last=vals[vals.length-1];
+    const fmt=v=>v==null?'--':`${Number(v).toFixed(dp)}${unit?' '+unit:''}`;
+    const box=h('div',{class:'glass block fc'},h('div',{class:'label'},title),
+      h('div',{class:'fc-now'+(last==null?' bad':'')},last==null?(seen.length?'No signal now':'No data'):fmt(last)));
+    if(!seen.length){box.append(h('p',{class:'note'},'Nothing received from this sensor.'));return box;}
+    let lo=Math.min(...seen),hi=Math.max(...seen);const pad=(hi-lo)*.1||1;
+    const x=i=>rows.length<2?W/2:4+i*(W-8)/(rows.length-1),y=v=>H-6-(v-(lo-pad))*(H-12)/(hi-lo+2*pad);
+    const s=svg('svg',{viewBox:`0 0 ${W} ${H}`,role:'img','aria-label':`${title}, latest ${fmt(last)}, lowest ${fmt(lo)}, highest ${fmt(hi)}`});
+    let d='',pen=false;
+    vals.forEach((v,i)=>{if(v==null){pen=false;return;}d+=`${pen?'L':'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`;pen=true;});
+    [y(lo),y(hi)].forEach(v=>s.append(svg('line',{x1:0,x2:W,y1:v,y2:v,class:'fc-grid'})));
+    s.append(svg('path',{d,class:'fc-line'}));
+    const end=vals.map((v,i)=>v==null?-1:i).reduce((a,b)=>Math.max(a,b));
+    const dot=svg('circle',{cx:x(end),cy:y(vals[end]),r:4,class:'fc-dot'});s.append(dot);
+    const time=r=>r.time_eat.slice(11);
+    const tip=h('p',{class:'note'},`Lowest ${fmt(lo)}, highest ${fmt(hi)}. ${time(rows[0])} to ${time(rows[rows.length-1])} EAT.`),rest=tip.textContent;
+    s.onpointermove=e=>{const b=s.getBoundingClientRect(),i=Math.max(0,Math.min(rows.length-1,Math.round((e.clientX-b.left)/b.width*(rows.length-1))));
+      tip.textContent=`${time(rows[i])} EAT: ${fmt(vals[i])}`;if(vals[i]!=null){dot.setAttribute('cx',x(i));dot.setAttribute('cy',y(vals[i]));}};
+    s.onpointerleave=()=>{tip.textContent=rest;dot.setAttribute('cx',x(end));dot.setAttribute('cy',y(vals[end]));};
+    box.append(s,tip);return box;
+  }
+  let hovering=false;grid.onpointerenter=()=>hovering=true;grid.onpointerleave=()=>hovering=false;
+  let seenKey='';
+  window.drawFieldCharts=d=>{
+    const rows=d.history,end=rows[rows.length-1],key=end?end.epoch:'none';
+    if(hovering||key===seenKey)return;
+    seenKey=key;
+    if(!end){grid.replaceChildren(h('div',{class:'empty'},'System not online. Charts appear when readings arrive.'));return;}
+    grid.replaceChildren(...FIELD.map(f=>card(f,rows)));
+  };
 }
 
 </script>
