@@ -137,7 +137,7 @@ DEVICES = os.getenv("DEVICES", "ADANO-FARM-01:Our system")
 
 
 def new_station(name):
-    return {"name": name, "readings": deque(maxlen=1000), "fix": None}
+    return {"name": name, "readings": deque(maxlen=5000), "fix": None}
 
 
 stations = {}
@@ -311,8 +311,8 @@ def station_health(rows):
         add(name, v, unit, sensor, state, note)
     if r.get("soil_raw") is not None:
         add("Soil probe raw signal", r["soil_raw"], "", "Soil moisture probe",
-            "ok" if 300 < r["soil_raw"] < 4000 else "fault",
-            "Working" if 300 < r["soil_raw"] < 4000 else "Sensor fault: signal out of range")
+            "ok" if 300 < r["soil_raw"] <= 4095 else "fault",
+            "Working" if 300 < r["soil_raw"] <= 4095 else "Sensor fault: signal out of range")
     if r.get("gps_fix"):
         add("GPS position", f'{r["lat"]:.5f}, {r["lon"]:.5f}', "", "GPS module")
     elif r.get("gps_module") is False:
@@ -332,13 +332,22 @@ def station_health(rows):
     return out
 
 
+CHART_KEYS = ["epoch", "time_eat", "risk_score", "soil_raw"] + list(LIMITS)
+
+
+def chart_history(rows, points=150):
+    """The whole stored period thinned to a few points for the charts; the latest is always kept."""
+    step = max(1, -(-len(rows) // points))
+    return [{k: r.get(k) for k in CHART_KEYS} for r in rows[::-1][::step][::-1]]
+
+
 @app.get("/api/dashboard")
 def dashboard():
     age = time.time() - rd()[-1]["epoch"] if rd() else None
     return {"readings": list(rd())[-120:], "sms_alerts": stats["sms_alerts"],
             "age_s": None if age is None else int(age),
             "online": age is not None and age < OFFLINE_AFTER_S,
-            "health": station_health(list(rd()))}
+            "health": station_health(list(rd())), "history": chart_history(list(rd()))}
 
 
 _forecast = {"at": 0.0, "data": None, "place": None}
