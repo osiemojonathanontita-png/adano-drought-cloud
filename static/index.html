@@ -917,7 +917,7 @@ footer{padding-bottom:90px}}
  <div class="now" id="pl-now">Loading weather...</div>
  <div class="mini" id="pl-days"></div><p id="pl-risk"></p><div class="f7">Loading forecast...</div>
  <button class="btn b" id="pl-farm">Station location</button>
- <form id="pl-form"><input id="pl-q" placeholder="Search any town in Africa" aria-label="Search a town"><button class="btn" type="submit">Search</button></form>
+ <form id="pl-form"><input id="pl-q" placeholder="Search any town" aria-label="Search a town"><button class="btn" type="submit">Search</button></form>
  <div id="pl-found"></div>
  <p class="note">Weather by Open-Meteo. Place names by OpenStreetMap.</p>
 </div></div><div class="fieldband"><div class="fb-text"><h3>From sensor to field</h3><p>Warnings early enough to act on water and crops.</p>
@@ -1168,7 +1168,7 @@ const $=id=>document.getElementById(id);
 let history_=[];
 const show=(v,u='',d=1)=>v==null?'--':Number(v).toFixed(d)+u;
 
-function tick(){const n=new Date(),z={timeZone:'Africa/Nairobi'};
+function tick(){const n=new Date(),z={timeZone:typeof G!=='undefined'?G.tz:'Africa/Nairobi'};
   $('clock').textContent=n.toLocaleTimeString('en-GB',z);
   $('date').textContent=n.toLocaleDateString('en-GB',{...z,weekday:'short',day:'numeric',month:'short',year:'numeric'});}
 tick();setInterval(tick,1000);
@@ -1697,7 +1697,7 @@ async function loadRegions(){
 const chosen=id=>$(id).value==='p'?G.place:areas[Number($(id).value)||0];
 
 // ===== Globe =====
-const G={lon:36.96,lat:0,idle:0,zoom:1,target:null,layer:'risk',day:0,sim:null,overlay:null,sat:null,satAt:'',dirty:true,hold:null,pick:null};
+const G={tz:'Africa/Nairobi',lon:36.96,lat:0,idle:0,zoom:1,target:null,layer:'risk',day:0,sim:null,overlay:null,sat:null,satAt:'',dirty:true,hold:null,pick:null};
 const gimg=new Image(),gc=document.createElement('canvas');const GN=440;gc.width=gc.height=GN;
 const gx=gc.getContext('2d'),gframe=gx.createImageData(GN,GN);let tex=null,TW=0,TH=0;
 gimg.onload=()=>{TW=gimg.naturalWidth;TH=gimg.naturalHeight;const c=h('canvas');c.width=TW;c.height=TH;const g=c.getContext('2d');g.drawImage(gimg,0,0);tex=g.getImageData(0,0,TW,TH).data;G.dirty=true;};
@@ -1772,8 +1772,8 @@ function globeFrame(t){
     x.fillStyle='#fff';x.strokeStyle='#dc2626';x.lineWidth=4;x.beginPath();x.arc(f.x,f.y,6,0,7);x.fill();x.stroke();
     x.font='800 13px Inter,sans-serif';x.textAlign='center';x.lineWidth=3.5;x.strokeStyle='#000';x.strokeText(spot.name.toUpperCase(),f.x,f.y+22);x.fillStyle='#fff';x.fillText(spot.name.toUpperCase(),f.x,f.y+22);}
   if(G.zoom<1.15){streams(x,t,still,P,f,cx,cy,R,w);clockRing(x,cx,cy,R,still);}
-  x.textAlign='center';x.fillStyle='#fff';x.font='800 28px Inter,sans-serif';x.fillText(new Date().toLocaleTimeString('en-GB',{timeZone:'Africa/Nairobi'}),w/2,hh-18);
-  x.font='600 11px Inter,sans-serif';x.fillStyle='#93a9c4';x.fillText('Nairobi time',w/2,hh-4);
+  x.textAlign='center';x.fillStyle='#fff';x.font='800 28px Inter,sans-serif';x.fillText(new Date().toLocaleTimeString('en-GB',{timeZone:G.tz}),w/2,hh-18);
+  x.font='600 11px Inter,sans-serif';x.fillStyle='#93a9c4';x.fillText(G.tz.split('/').pop().replace(/_/g,' ')+' time',w/2,hh-4);
 }
 // data flowing in: a stream only moves when that source has really answered
 function streams(x,t,still,P,home,cx,cy,R,w){
@@ -1792,7 +1792,7 @@ function streams(x,t,still,P,home,cx,cy,R,w){
   });
 }
 function clockRing(x,cx,cy,R,still){
-  const [hh,mm,ss]=new Date().toLocaleTimeString('en-GB',{timeZone:'Africa/Nairobi',hourCycle:'h23'}).split(':').map(Number);
+  const [hh,mm,ss]=new Date().toLocaleTimeString('en-GB',{timeZone:G.tz,hourCycle:'h23'}).split(':').map(Number);
   const at=(turn,r)=>[cx+r*Math.sin(turn*2*Math.PI),cy-r*Math.cos(turn*2*Math.PI)],ring=R+30;
   x.lineCap='round';x.strokeStyle='rgba(255,255,255,.18)';x.lineWidth=2;x.beginPath();x.arc(cx,cy,ring,0,7);x.stroke();
   const frac=still?ss/60:(ss+(Date.now()%1000)/1000)/60;
@@ -2270,28 +2270,35 @@ onOpen['p-home']=()=>{G.dirty=true;};
 const NEAR=(a,b)=>Math.hypot(a.lat-b.lat,a.lon-b.lon)<.3;
 let placeRun=0,placePicked=false;
 const AFRICA='dz ao bj bw bf bi cv cm cf td km cg cd ci dj eg gq er sz et ga gm gh gn gw ke ls lr ly mg mw ml mr mu ma mz na ne ng rw st sn sc sl so za ss sd tz tg tn ug zm zw eh'.split(' ');
+const CONTINENTS={Africa:AFRICA,
+Europe:'al ad at by be ba bg hr cy cz dk ee fi fr de gr hu is ie it xk lv li lt lu mt md mc me nl mk no pl pt ro ru sm rs sk si es se ch ua gb va fo gi im je gg'.split(' '),
+Asia:'af am az bh bd bt bn kh cn ge hk in id ir iq il jp jo kz kw kg la lb mo my mv mn mm np kp om pk ps ph qa sa sg kr lk sy tw tj th tl tr tm ae uz vn ye'.split(' '),
+'North America':'ag bs bb bz ca cr cu dm do sv gd gt ht hn jm mx ni pa kn lc vc tt us pr gl bm'.split(' '),
+'South America':'ar bo br cl co ec gy py pe sr uy ve gf'.split(' '),
+Oceania:'au fj ki mh fm nr nz pw pg ws sb to tv vu nc pf'.split(' ')};
 // Kenya's former provinces, by county
 const PROVINCES={Central:'Nyandarua,Nyeri,Kirinyaga,Murang\'a,Muranga,Kiambu',Coast:'Mombasa,Kwale,Kilifi,Tana River,Lamu,Taita-Taveta,Taita Taveta',Eastern:'Marsabit,Isiolo,Meru,Tharaka-Nithi,Tharaka Nithi,Embu,Kitui,Machakos,Makueni',Nairobi:'Nairobi','North Eastern':'Garissa,Wajir,Mandera',Nyanza:'Siaya,Kisumu,Homa Bay,Migori,Kisii,Nyamira','Rift Valley':'Turkana,West Pokot,Samburu,Trans-Nzoia,Trans Nzoia,Uasin Gishu,Elgeyo-Marakwet,Elgeyo Marakwet,Nandi,Baringo,Laikipia,Nakuru,Narok,Kajiado,Kericho,Bomet',Western:'Kakamega,Vihiga,Bungoma,Busia'};
-function placeRows(a){
+function placeRows(a,lat,lon){
   const clean=v=>v&&v.replace(/ County$/,''),first=(...k)=>k.map(n=>a[n]).find(Boolean);
   const county=clean(first('county','state_district'))||(a.country_code==='ke'?clean(a.state):null);
   const province=a.country_code==='ke'?Object.keys(PROVINCES).find(n=>PROVINCES[n].split(',').includes(county))||first('region','state'):first('state','province','region');
-  const rows=[['Continent',AFRICA.includes(a.country_code)?'Africa':null],['Country',a.country],['Province',province],['District or county',county],['Town',first('town','city','municipality')],['Village or area',first('village','hamlet','suburb','neighbourhood','quarter')]];
+  const rows=[['Continent',Object.keys(CONTINENTS).find(n=>CONTINENTS[n].includes(a.country_code))],['Country',a.country],['Province',province],['District or county',county],['Town',first('town','city','municipality')],['GPS coordinates',`${lat.toFixed(4)}, ${lon.toFixed(4)}`]];
   return rows.map(([k,v])=>h('div',{},h('small',{},k),h('b',{},v||'Not mapped')));
 }
 async function showPlace(lat,lon,how,known){
   const run=++placeRun;
   G.place={lat,lon,name:known||'Locating...'};G.idle=0;G.target=null;G.zoom=1;G.dirty=true;
-  $('pl-how').textContent=how;$('pl-coords').textContent=`${lat.toFixed(4)}, ${lon.toFixed(4)}`;
-  $('pl-name').textContent=known||'Looking up the place...';$('pl-where').replaceChildren();$('pl-now').textContent='Loading weather...';$('pl-days').replaceChildren();$('pl-risk').replaceChildren();
+  if(how.includes('this computer'))G.tz=Intl.DateTimeFormat().resolvedOptions().timeZone||G.tz;
+  $('pl-how').textContent=how;$('pl-coords').textContent='';
+  $('pl-name').textContent=known||'Looking up the place...';$('pl-where').replaceChildren(h('div',{},h('small',{},'GPS coordinates'),h('b',{},`${lat.toFixed(4)}, ${lon.toFixed(4)}`)));$('pl-now').textContent='Loading weather...';$('pl-days').replaceChildren();$('pl-risk').replaceChildren();
   fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&accept-language=en&lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}`).then(r=>r.json()).then(j=>{
     if(run!==placeRun)return;const a=j.address||{},area=a.suburb||a.neighbourhood||a.village||a.town||a.city||a.county,name=known||area||a.state||a.country||'Selected point';
-    $('pl-name').textContent=name;$('pl-where').replaceChildren(...placeRows(a));
+    $('pl-name').textContent=name;$('pl-where').replaceChildren(...placeRows(a,lat,lon));
     G.place.name=name;addPlaceOption();
   }).catch(()=>{if(run===placeRun&&!known){$('pl-name').textContent='Place name unavailable';G.place.name='Served location';}});
   try{
     const j=await(await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}&timezone=auto&past_days=30&forecast_days=5&current=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,et0_fao_evapotranspiration`)).json();
-    if(run!==placeRun)return;const c=j.current,d=j.daily,[ic,word]=sky(c.weather_code);
+    if(run!==placeRun)return;if(j.timezone)G.tz=j.timezone;const c=j.current,d=j.daily,[ic,word]=sky(c.weather_code);
     let soil=50;for(let i=0;i<=30;i++)soil=waterStep(soil,d.precipitation_sum[i]||0,d.et0_fao_evapotranspiration[i]||0);
     const now=$('pl-now');now.innerHTML=`<svg class="ic sky"><use href="#i-${ic}"/></svg>`;
     now.append(h('div',{},h('div',{class:'big'},show(c.temperature_2m,'°C')),h('div',{},word)),h('div',{class:'facts'},h('div',{},`Humidity ${show(c.relative_humidity_2m,' %',0)}`),h('div',{},`Wind ${show(c.wind_speed_10m,' km/h',0)}`),h('div',{},`Rain ${show(c.precipitation,' mm')}`)));
