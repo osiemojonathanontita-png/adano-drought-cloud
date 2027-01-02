@@ -58,12 +58,20 @@ def forecast7():
     if model is None:
         return {"ready": False, "why": "The forecast model has not been trained yet."}
     recent = [r for r in list(rd()) if time.time() - r["epoch"] < 86400]
-    values = []
+    values, farm, now = [], 0, None
     for key in ("soil_moisture", "soil_temp", "air_temp", "humidity"):
         seen = [r[key] for r in recent if r.get(key) is not None]
-        if not seen:
-            return {"ready": False, "why": "Waiting for soil and air readings from our station."}
-        values.append(sum(seen) / len(seen))
+        if seen:
+            values.append(sum(seen) / len(seen))
+            farm += 1
+            continue
+        if now is None:
+            now = {r["key"]: r["value"] for r in current_conditions()}
+        if now[key] is None:
+            return {"ready": False, "why": "Weather data is not available right now."}
+        values.append(now[key])
+    inputs = ("our farm sensors" if farm == 4 else
+              "our farm sensors and online weather data" if farm else "online weather and satellite data")
     angle = 2 * np.pi * datetime.now(EAT).timetuple().tm_yday / 365.25
     probs = model.predict_proba(np.array([values + [np.sin(angle), np.cos(angle)]]))[0]
     chance = [0.0, 0.0, 0.0]
@@ -71,7 +79,7 @@ def forecast7():
         chance[int(c)] = round(float(p) * 100)
     return {"ready": True, "code": int(np.argmax(chance)), "chance": chance,
             "outside": not (-5 <= position()[0] <= 5.5 and 33.5 <= position()[1] <= 42),
-            "readings": len(recent)}
+            "readings": len(recent), "inputs": inputs}
 
 
 ADVICE = {
@@ -341,13 +349,97 @@ def chart_history(rows, points=150):
     return [{k: r.get(k) for k in CHART_KEYS} for r in rows[::-1][::step][::-1]]
 
 
+# ---------- Current conditions: our sensors first, online data only where they give nothing ----------
+def meteo_now(lat, lon):
+    def make():
+        c = get_json("https://api.open-meteo.com/v1/forecast", {
+            "latitude": lat, "longitude": lon, "timezone": "auto",
+            "current": "temperature_2m,relative_humidity_2m,surface_pressure,"
+                       "soil_temperature_0cm,soil_moisture_0_to_1cm,shortwave_radiation"}, 8)["current"]
+        wet = c.get("soil_moisture_0_to_1cm")
+        return {"soil_moisture": None if wet is None else round(wet * 100, 1),
+                "soil_temp": c.get("soil_temperature_0cm"), "air_temp": c.get("temperature_2m"),
+                "humidity": c.get("relative_humidity_2m"), "pressure": c.get("surface_pressure"),
+                "sunlight": c.get("shortwave_radiation")}
+    return cached(("meteo-now", lat, lon), 900, make)
+
+
+def nasa_latest(lat, lon):
+    """Newest available NASA POWER day for each value. It runs a few days behind."""
+    def make():
+        today = datetime.now(EAT).date()
+        p = get_json("https://power.larc.nasa.gov/api/temporal/daily/point", {
+            "parameters": "GWETTOP,TS,T2M,RH2M,PS", "community": "AG",
+            "latitude": lat, "longitude": lon, "format": "JSON",
+            "start": (today - timedelta(20)).strftime("%Y%m%d"),
+            "end": today.strftime("%Y%m%d")}, 12)["properties"]["parameter"]
+        out = {}
+        for key, name, scale in (("soil_moisture", "GWETTOP", 100), ("soil_temp", "TS", 1),
+                                 ("air_temp", "T2M", 1), ("humidity", "RH2M", 1), ("pressure", "PS", 10)):
+            good = [(d, v) for d, v in sorted(p.get(name, {}).items()) if v > -900]
+            if good:
+                out[key] = (round(good[-1][1] * scale, 1), datetime.strptime(good[-1][0], "%Y%m%d"))
+        return out
+    return cached(("nasa-latest", lat, lon), 21600, make)
+
+
+def tried(source, lat, lon):
+    try:
+        return source(lat, lon)
+    except HTTPException:
+        return {}
+
+
+NOW_ROWS = [("soil_moisture", "Soil moisture", "%"), ("soil_temp", "Soil temperature", "\u00b0C"),
+            ("air_temp", "Air temperature", "\u00b0C"), ("humidity", "Humidity", "%"),
+            ("pressure", "Air pressure", "hPa"), ("light_lux", "Light", "lux")]
+
+
+def current_conditions():
+    """One row per weather value, each naming where it came from."""
+    lat, lon, _ = position()
+    lat, lon = round(lat, 2), round(lon, 2)
+    live = rd()[-1] if is_online(stations[current_id()]) else {}
+    rows, meteo, nasa = [], None, None
+    for key, name, unit in NOW_ROWS:
+        value, source = live.get(key), "Our farm sensor"
+        if value is None:
+            if meteo is None:
+                meteo = tried(meteo_now, lat, lon)
+            if key == "light_lux":
+                name, unit, value, source = "Sunlight", "W/m\u00b2", meteo.get("sunlight"), "Open-Meteo"
+            else:
+                value, source = meteo.get(key), "Open-Meteo"
+                # soil wetness: NASA first, the same scale the forecast was trained on
+                if key == "soil_moisture" or value is None:
+                    if nasa is None:
+                        nasa = tried(nasa_latest, lat, lon)
+                    if key in nasa:
+                        value, source = nasa[key][0], f"NASA, {nasa[key][1]:%d %b}"
+        rows.append({"key": key, "name": name, "value": value, "unit": unit,
+                     "source": source if value is not None else "Not available"})
+    return rows
+
+
+def level_now(rows):
+    v = {r["key"]: r["value"] for r in rows}
+    if v["soil_moisture"] is None:
+        return None
+    lux = rd()[-1].get("light_lux") if is_online(stations[current_id()]) else None
+    score = assess(v["soil_moisture"], v["soil_temp"], v["air_temp"], v["humidity"], lux)["risk_score"]
+    own = next(r for r in rows if r["key"] == "soil_moisture")["source"]
+    return {"score": score, "word": ["Normal", "Moderate", "Severe"][int(np.digitize(score, [35, 65]))],
+            "source": own}
+
+
 @app.get("/api/dashboard")
 def dashboard():
+    now = current_conditions()
     age = time.time() - rd()[-1]["epoch"] if rd() else None
     return {"readings": list(rd())[-120:], "sms_alerts": stats["sms_alerts"],
             "age_s": None if age is None else int(age),
             "online": age is not None and age < OFFLINE_AFTER_S,
-            "health": station_health(list(rd())), "history": chart_history(list(rd()))}
+            "health": station_health(list(rd())), "history": chart_history(list(rd())), "now": now, "level": level_now(now)}
 
 
 _forecast = {"at": 0.0, "data": None, "place": None}
